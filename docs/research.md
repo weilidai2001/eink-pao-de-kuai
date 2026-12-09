@@ -14,11 +14,18 @@ sites, and open-source implementations.
 
 | Version | Cards | Removed | Sources |
 |---|---|---|---|
-| 16 each (default) | 48 | jokers, ♥2 ♦2 ♣2, ♠A | [jingyan](https://jingyan.baidu.com/article/1876c852869798c80a137674.html), [gameabc](https://wap.gameabc.com/project/201912/664.html), [91sui](https://www.91sui.com/Home/GameDetail?id=2), [80166](https://www.80166.com/guide/rule/pdk.html), [joypip](https://joypip.com/zh-cn/game/paodekuai/), [hi8](https://hi8.com/g/paodekuai) |
-| 15 each | 45 | jokers, ♥2 ♦2 ♣2, ♥A ♦A ♣A, one K | [jipaiqi](https://www.jipaiqi.com/blog/20250212-pao-de-kuai-ji-pai.html) |
+| 16 each (default) | 48 (+2 jokers) | jokers, ♥2 ♦2 ♣2, ♠A | [jingyan](https://jingyan.baidu.com/article/1876c852869798c80a137674.html), [gameabc](https://wap.gameabc.com/project/201912/664.html), [91sui](https://www.91sui.com/Home/GameDetail?id=2), [80166](https://www.80166.com/guide/rule/pdk.html), [joypip](https://joypip.com/zh-cn/game/paodekuai/), [hi8](https://hi8.com/g/paodekuai) |
+| 15 each | 45 (+2 jokers) | jokers, ♥2 ♦2 ♣2, ♥A ♦A ♣A, one K | [jipaiqi](https://www.jipaiqi.com/blog/20250212-pao-de-kuai-ji-pai.html) |
 
 Sources disagree on which king leaves the 15-card deck (♦K or ♠K); we remove ♠K, following
 gameabc's two-player page.
+
+**Jokers (house rule).** Every Run Fast source removes the jokers. We put them back by default, as
+in Dou Dizhu: the small joker ranks above the 2, the big joker above that, and the two together are
+the biggest bomb (王炸). They can't be in a straight and aren't a pair, but either may go with a
+triple as its one extra card. On a black-and-white screen the jokers can't rely on colour (real
+cards print the big joker in colour), so the big joker has a solid star and the word BIG, the small
+joker an outline star and the word small. The host can take them out.
 
 ## Two players
 
@@ -41,10 +48,10 @@ The winner leads the next game ([joypip](https://joypip.com/zh-cn/game/paodekuai
 |---|---|---|
 | Single, pair | | |
 | Pairs in a row (连对) | 3+ pairs, up to A | some regions allow 2; we play 3+ (house rule) |
-| Straight (顺子) | 5+ cards, 3 to A, no 2, no wrap | Baidu Baike EN alone allows A2345 |
+| Straight (顺子) | 4+ cards, 3 to A, no 2 or joker, no wrap | sources say 5+; we play 4+ (house rule). Baidu Baike EN alone allows A2345 |
 | Three of a kind (三张, 三带一, 三带对) | alone, with one card, or with a pair; never two different cards | house rule, as gameabc's two-player rules (a pair); many apps want exactly two extras |
 | Plane (飞机) | 2+ triples in a row, alone, or with one card or one pair per triple | 80166 also allows bare triples in a row |
-| Bomb (炸弹) | four of a kind; AAA in the 16-card game | AAA is the biggest bomb per sohu; no source has KKK as a bomb |
+| Bomb (炸弹) | four of a kind; AAA in the 16-card game; both jokers (biggest) | AAA is the biggest bomb per sohu; no source has KKK as a bomb |
 | Four with extras | not allowed | 91sui and hi8 forbid it; some apps make it a setting |
 
 A play must be the same kind, the same number of cards and higher; triples and planes compare the
@@ -76,6 +83,14 @@ triples only. A bomb beats anything but a bigger bomb.
 - Bombs: sources range from no score (most apps) to 10 each, sometimes only if not beaten. We give
   10 for a bomb that isn't answered by a bigger one ([91sui](https://www.91sui.com/Home/GameDetail?id=2)).
 
+
+## Tribute (进贡, house rule)
+
+Not part of Run Fast; borrowed from Guandan (掼蛋) at the players' request. Before every game after
+the first, the loser of the last game picks any card to give the winner, the winner gives any card
+back (还贡), and the loser leads. If the loser was dealt both jokers there is no tribute (抗贡) and
+the winner leads. In the app the two gifts are the first two entries of the game log, one card each,
+so they replay and sync like any other turn. A new deal from **Change rules** starts without one.
 ## What existing games do, and what we copied
 
 | Pattern | Where | Here |

@@ -19,17 +19,20 @@ same approach as [eink-battleship](https://github.com/weilidai2001/eink-battlesh
 
 ## The rules in short
 
-- 48 cards (no jokers, only ♠2, no ♠A), 16 each; the other 16 stay face down all game. The host
-  can switch to the 15-card version (45 cards).
-- 3 is lowest, 2 is highest. The holder of ♠3 (or ♠4 if ♠3 wasn't dealt) leads the first game;
-  the winner leads the next.
-- Plays: single, pair, 3+ pairs in a row, straight of 5+, three of a kind (alone, with 1 card,
+- 50 cards (only ♠2, no ♠A, two jokers), 16 each; the other 18 stay face down all game. The host
+  can switch to the 15-card version, or take the jokers out.
+- 3 is lowest, then up to A, 2, the small joker and the big joker. The holder of ♠3 (or ♠4 if ♠3
+  wasn't dealt) leads the first game.
+- Plays: single, pair, 3+ pairs in a row, straight of 4+, three of a kind (alone, with 1 card,
   or with a pair), plane (triples in a row, alone or with 1 card or a pair each), bomb (four of a
-  kind, or three aces in the 16-card game). An answer has the same shape and the same extras.
+  kind, three aces in the 16-card game, or both jokers, the biggest). An answer has the same shape
+  and the same extras.
 - You may always pass; the host can turn on "must beat if you can". When the other player has
   one card left, a single must be your highest card.
 - Loser pays a point per card left, double if they never played, nothing for one card. A bomb that
   isn't beaten by a bigger one wins 10.
+- Tribute: before the next game the loser gives the winner a card of their choice, gets any card
+  back, and leads. No tribute if the loser was dealt both jokers; then the winner leads.
 
 [docs/research.md](docs/research.md) has the sources and where they disagree.
 

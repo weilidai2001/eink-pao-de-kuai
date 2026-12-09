@@ -2,8 +2,10 @@
 // E-ink rules of thumb: no animation, no hover, big targets, and only repaint what changed.
 
 import {
+  BIG_JOKER,
   DEFAULT_RULES,
   RANKS,
+  SJ,
   RULE_CHOICES,
   SUITS,
   SUIT_NAMES,
@@ -11,6 +13,7 @@ import {
   cardName,
   describe,
   handSize,
+  isJoker,
   isRed,
   normalizeRules,
   other,
@@ -99,12 +102,15 @@ function load() {
   } catch (err) {
     d = null;
   }
-  if (d && d.v === 1) {
-    // v1 had different triple and pairs-in-a-row rules, so its games can't be replayed now: keep
-    // the settings and deck, drop the room. It also hosted with must-beat on by default.
-    d = { v: 2, settings: d.settings, rules: { deck: d.rules && d.rules.deck } };
+  if (d && (d.v === 1 || d.v === 2)) {
+    // Older versions dealt and read plays differently (no jokers, other triple rules), so their
+    // games can't be replayed now: keep the settings and rule choices, drop the room. v1 also
+    // hosted with must-beat on by default.
+    const old = d;
+    const r = old.rules || {};
+    d = { v: 3, settings: old.settings, rules: { deck: r.deck, must: old.v === 2 && r.must === true } };
   }
-  if (!d || d.v !== 2) d = { v: 2 };
+  if (!d || d.v !== 3) d = { v: 3 };
   d.settings = Object.assign({ counter: false, autoPass: false }, d.settings);
   d.rules = normalizeRules(d.rules);
   if (!d.room || !d.game) {
@@ -280,7 +286,21 @@ function onSessionChange(e) {
 
 // ---- cards -----------------------------------------------------------------------
 
+// A joker can't rely on colour (e-ink is grey): the big joker has a solid star and says BIG, the
+// small joker an outline star and says small.
+const STAR =
+  '<svg class="star" viewBox="0 0 24 24" aria-hidden="true">' +
+  '<path d="M12 2l2.9 6.6 7.1.7-5.4 4.8 1.6 7.1L12 17.5l-6.2 3.7 1.6-7.1L2 9.3l7.1-.7z"/></svg>';
+
 function cardHTML(c, extra) {
+  if (isJoker(c)) {
+    const big = c === BIG_JOKER;
+    return (
+      '<div class="card joker ' + (big ? 'big red' : 'small') + (extra || '') + '" data-c="' + c + '" aria-label="' +
+      RANKS[rankOf(c)] + '"><span class="r">' + (big ? 'BIG' : 'small') + '</span><span class="b">' + STAR +
+      '</span></div>'
+    );
+  }
   const red = isRed(c);
   const suit = SUITS[suitOf(c)] + TEXT;
   return (
@@ -366,7 +386,7 @@ function renderJoin() {
 
 function rulesPicker(rules) {
   let html = '';
-  for (const key of ['deck', 'must']) {
+  for (const key of ['deck', 'jokers', 'must']) {
     html += '<div class="seg">';
     for (const choice of RULE_CHOICES[key]) {
       const onCls = rules[key] === choice[0] ? ' class="on"' : '';
@@ -382,7 +402,7 @@ function rulesPicker(rules) {
 function ruleFromButton(btn, rules) {
   const key = btn.dataset.rule;
   const raw = btn.dataset.val;
-  const value = key === 'must' ? raw === 'true' : raw;
+  const value = key === 'deck' ? raw : raw === 'true';
   const next = Object.assign({}, rules);
   next[key] = value;
   return normalizeRules(next);
@@ -423,7 +443,7 @@ function renderPlay() {
   const them = other(me);
   const hand = d.hands[me];
   picked = picked.filter((c) => hand.indexOf(c) >= 0);
-  const myTurn = d.phase === 'play' && d.turn === me;
+  const myTurn = d.phase !== 'over' && d.turn === me;
   const table = d.table ? d.table.play : null;
   const one = oppOne(d, me);
   const touched = !navigator.userActivation || navigator.userActivation.hasBeenActive;
@@ -439,7 +459,17 @@ function renderPlay() {
   // What the picked cards add up to.
   let pick = '';
   let pickOk = false;
-  if (d.phase === 'play') {
+  if (d.phase === 'tribute') {
+    const paying = g.tribute === me;
+    if (picked.length && myTurn) {
+      const why = moveProblem(g, me, picked);
+      pickOk = !why;
+      pick = why ? '✗ ' + why : '✓ Give them the ' + cardWord(picked[0]) + '.';
+    } else if (myTurn && paying) pick = 'You lost last game: pick a card to give them.';
+    else if (myTurn) pick = 'They gave you the ' + cardWord(d.gave[them]) + '. Pick a card to give back.';
+    else if (paying) pick = 'Waiting for them to give a card back.';
+    else pick = 'You won last game: they are picking a card for you.';
+  } else if (d.phase === 'play') {
     if (picked.length) {
       if (myTurn) {
         const why = moveProblem(g, me, picked);
@@ -463,7 +493,17 @@ function renderPlay() {
   let status = '';
   let on = false;
   let actions = [];
-  if (d.phase === 'play') {
+  if (d.phase === 'tribute') {
+    on = myTurn;
+    status = !myTurn ? 'Their turn…' : g.tribute === me ? 'Give them a card' : 'Give a card back';
+    actions = [
+      { act: 'hint', label: 'Hint', disabled: !myTurn },
+      { act: 'clear', label: 'Clear', disabled: picked.length === 0 },
+      { act: 'pass', label: 'Pass', disabled: true },
+      { act: 'play', label: 'Give', disabled: !myTurn || !pickOk, primary: true },
+    ];
+    scheduleAutoPass(false);
+  } else if (d.phase === 'play') {
     const mayPass = canPass(g, d, me);
     const stuck = myTurn && table && !canBeat(hand, g.rules, table, one);
     if (myTurn) {
@@ -509,13 +549,17 @@ function renderOpp(g, d, me, them) {
 
 function renderCounter(g, d, me) {
   const el = $('#counter');
-  const show = store.settings.counter && d.phase === 'play';
+  const show = store.settings.counter && d.phase !== 'over';
   if (el.hidden !== !show) el.hidden = !show;
   if (!show) return;
   const n = unseen(g, d, me);
+  const ranks = g.rules.jokers ? RANKS.length : SJ;
+  const cols = 'repeat(' + ranks + ', minmax(0, 1fr))';
+  if (el.style.gridTemplateColumns !== cols) el.style.gridTemplateColumns = cols;
   let html = '';
-  for (let r = 0; r < RANKS.length; r++) {
-    html += '<span' + (n[r] ? '' : ' class="zero"') + '>' + RANKS[r] + '<i>' + n[r] + '</i></span>';
+  for (let r = 0; r < ranks; r++) {
+    const label = r < SJ ? RANKS[r] : '<b class="' + (r === SJ ? 'small' : 'big') + '">' + STAR + '</b>';
+    html += '<span' + (n[r] ? '' : ' class="zero"') + '>' + label + '<i>' + n[r] + '</i></span>';
   }
   setHTML(el, html);
 }
@@ -542,6 +586,13 @@ function renderZones(g, d, me, them) {
     } else if (d.last[them] && d.last[them].cards) a = zoneCards(d.last[them].cards, 'They went out with: ' + describe(d.last[them].play));
     else a = '<div class="empty">They won.</div>';
     b = '<div class="over-line">' + esc(overLine(g, d, me)) + '</div><div class="over-sub">' + esc(overSub(d, me)) + '</div>';
+  } else if (g.tribute && (d.phase === 'tribute' || g.log.length === 2)) {
+    // The tribute, shown until the first play.
+    const payer = g.tribute;
+    a = giftHTML(d.gave[them], them === payer ? 'They gave you:' : 'They gave back:',
+      them === payer ? 'They lost last game, so they give you a card.' : 'They won last game: they give you a card back.');
+    b = giftHTML(d.gave[me], me === payer ? 'You gave:' : 'You gave back:',
+      me === payer ? 'You lost last game, so you give them a card.' : 'You won last game: you give a card back.');
   } else {
     a = zoneHTML(d.last[them], 'Them', d.turn === me ? 'Waiting for their cards.' : 'Their cards will show here.');
     b = zoneHTML(d.last[me], 'You', d.turn === me && !d.table ? 'Your lead: play any cards.' : 'Your cards will show here.');
@@ -552,6 +603,15 @@ function renderZones(g, d, me, them) {
   toggle(theirs, 'beat', toBeat && d.table.by === them && d.turn === me);
   toggle(theirs, 'quiet', d.phase === 'play' && !d.last[them]);
   toggle(mine, 'quiet', d.phase === 'play' && !d.last[me]);
+}
+
+function giftHTML(c, label, empty) {
+  return c === null ? '<div class="empty">' + esc(empty) + '</div>' : zoneCards([c], label);
+}
+
+// 'Queen of hearts', 'big joker': for sentences.
+function cardWord(c) {
+  return isJoker(c) ? RANKS[rankOf(c)].toLowerCase() : RANKS[rankOf(c)] + ' of ' + SUIT_NAMES[suitOf(c)];
 }
 
 function zoneHTML(last, who, empty) {
@@ -630,11 +690,11 @@ function layout(g) {
   const acts = 70;
   const availW = Math.min(W, 1500) - 2 * 8 - 8;
   const availH = H - bar - acts - 2 * 8 - 2 * 8;
-  const counter = store.settings.counter && info(g).phase === 'play' ? 58 : 0;
+  const counter = store.settings.counter && info(g).phase !== 'over' ? 58 : 0;
   const fixed = 58 + counter + 52 + 8 * (counter ? 5 : 4); // opponent, pick line, margins
   const zoneChrome = 6 + 12 + 24; // borders, padding, label
   const zonesN = landscape ? 1 : 2;
-  const n = handSize(g.rules);
+  const n = handSize(g.rules) + (g.tribute ? 1 : 0); // the winner holds one more during the tribute
   let best = 0;
   let bestCols = n;
   for (let rows = 1; rows <= 4; rows++) {
@@ -668,7 +728,7 @@ function layout(g) {
 function tapCard(c) {
   if (!session) return;
   const d = info(session.game);
-  if (d.phase !== 'play') return;
+  if (d.phase === 'over') return;
   notice = '';
   const i = picked.indexOf(c);
   if (i >= 0) picked.splice(i, 1);
@@ -709,8 +769,12 @@ function doHint() {
   const g = session.game;
   const d = info(g);
   const me = role();
-  if (d.phase !== 'play' || d.turn !== me) return;
-  const options = plays(d.hands[me], g.rules, d.table ? d.table.play : null, oppOne(d, me));
+  if (d.phase === 'over' || d.turn !== me) return;
+  // Tribute: suggest the lowest cards first, one at a time.
+  const options =
+    d.phase === 'tribute'
+      ? d.hands[me].slice().sort((a, b) => a - b).map((c) => ({ cards: [c] }))
+      : plays(d.hands[me], g.rules, d.table ? d.table.play : null, oppOne(d, me));
   if (!options.length) {
     notice = 'Nothing in your hand beats it. Tap Pass.';
     picked = [];
@@ -849,7 +913,7 @@ async function resign() {
   if (ok && session) {
     const me = role();
     session.update((g) => {
-      if (g.resign || info(g).phase !== 'play') return false;
+      if (g.resign || info(g).phase === 'over') return false;
       g.resign = me;
       return undefined;
     });
@@ -862,7 +926,7 @@ async function openMenu() {
   const host = role() === 'h';
   const items = [['help', 'How to play']];
   if (host && screenName() === 'play') items.push(['rules', 'New game / rules']);
-  if (d.phase === 'play' && screenName() === 'play') items.push(['resign', 'Give up this game']);
+  if (d.phase !== 'over' && screenName() === 'play') items.push(['resign', 'Give up this game']);
   items.push(['counter', 'Card counter: ' + (store.settings.counter ? 'on' : 'off')]);
   items.push(['auto', 'Pass for me when I can’t beat: ' + (store.settings.autoPass ? 'on' : 'off')]);
   items.push(['flash', 'Clear ghosting']);

@@ -429,6 +429,25 @@ button.big {
   background: #000;
 }
 
+#counter b {
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+#counter .star {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+#counter .small .star {
+  fill: none;
+}
+
 /* The two zones show what each player did last in this round. */
 .zone {
   display: grid;
@@ -566,6 +585,42 @@ button.big {
 .card.sel.red .s,
 .card.sel.red .b {
   color: #fff;
+}
+
+/* Jokers: a word and a star, solid for the big joker and an outline for the small one, so they
+   differ without colour. */
+.card .star {
+  display: block;
+  width: 1.15em;
+  height: 1.15em;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.card.joker.small .star {
+  fill: none;
+  stroke-width: 2.4;
+}
+
+.card.joker .r {
+  font-size: 16px;
+  font-size: calc(var(--rf, 26px) * 0.62);
+  letter-spacing: 0;
+  top: 5px;
+}
+
+.card.joker .b {
+  left: 0;
+  right: 0;
+  bottom: 5%;
+}
+
+.card.joker .b .star {
+  width: 1.5em;
+  height: 1.5em;
+  margin: 0 auto;
 }
 
 .zone .card {

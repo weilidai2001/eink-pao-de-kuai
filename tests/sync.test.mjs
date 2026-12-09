@@ -61,6 +61,12 @@ function act(w, role) {
   const g = s.game;
   if (!g.gid) return;
   const d = info(g);
+  if (d.phase === 'tribute' && d.turn === role) {
+    const hand = d.hands[role];
+    const c = hand[Math.floor(w.rand() * hand.length)];
+    assert.ok(s.update((gg) => (play(gg, role, [c]) ? undefined : false)));
+    return;
+  }
   if (d.phase !== 'play' || d.turn !== role) return;
   const opts = plays(d.hands[role], g.rules, d.table ? d.table.play : null, d.hands[other(role)].length === 1);
   if (canPass(g, d, role) && (!opts.length || w.rand() < 0.3)) {
@@ -115,7 +121,7 @@ for (const deck of ['16', '15']) {
   }
 }
 
-test('next game: both ask, the host deals game 2, the winner leads, scores carry over', () => {
+test('next game: both ask, the host deals game 2 with a tribute, the loser leads, scores carry over', () => {
   const w = world(42, normalizeRules({}));
   assert.ok(runGame(w, 30 * 60 * 1000));
   const d1 = info(w.players.h.game);
@@ -132,8 +138,11 @@ test('next game: both ask, the host deals game 2, the winner leads, scores carry
   assert.equal(h2.gid, 2);
   assert.equal(g2.gid, 2);
   assert.notEqual(h2.seed, seed1);
-  assert.equal(h2.first, d1.winner);
-  assert.equal(g2.first, d1.winner);
+  const loser = other(d1.winner);
+  assert.ok(h2.tribute === loser || h2.tribute === null, 'the loser pays, unless they hold both jokers');
+  assert.equal(g2.tribute, h2.tribute);
+  assert.equal(h2.first, h2.tribute ? loser : d1.winner);
+  assert.equal(g2.first, h2.first);
   assert.deepEqual(g2.tally, h2.tally);
   assert.equal(h2.tally[d1.winner], d1.result.net[d1.winner]);
   assert.equal(h2.tally.n, 1);

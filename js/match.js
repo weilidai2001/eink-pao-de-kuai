@@ -4,8 +4,15 @@
 // game itself is a log of turns, each { by, cards } (no cards means a pass). Turns strictly
 // alternate, so only one player can ever add the next entry: both sides send their whole log and
 // keep the longest one that is legal, and a lost or repeated message never breaks the game.
+//
+// Tribute (进贡): from the second game on, the loser of the last game (g.tribute) gives the winner a
+// card of their choice, the winner gives any card back, and then the loser leads. Those two gifts
+// are the first two log entries, one card each. No tribute if the loser was dealt both jokers
+// (抗贡); then the winner leads.
 
 import {
+  BIG_JOKER,
+  SMALL_JOKER,
   canBeat,
   deal,
   firstLeader,
@@ -27,13 +34,20 @@ export function newTally() {
   return { h: 0, g: 0, n: 0 };
 }
 
-export function newGame(gid, rules, seed, first, tally) {
+// payer: who pays tribute this game (the loser of the last one), or null.
+export function newGame(gid, rules, seed, first, tally, payer) {
   const r = normalizeRules(rules);
+  const dealt = deal(r, seed >>> 0);
+  let lead = first === 'h' || first === 'g' ? first : firstLeader(dealt);
+  let tribute = payer === 'h' || payer === 'g' ? payer : null;
+  if (tribute && dealt[tribute].indexOf(SMALL_JOKER) >= 0 && dealt[tribute].indexOf(BIG_JOKER) >= 0) tribute = null;
+  if (tribute) lead = tribute;
   return {
     gid,
     rules: r,
     seed: seed >>> 0,
-    first: first === 'h' || first === 'g' ? first : firstLeader(deal(r, seed >>> 0)),
+    first: lead,
+    tribute,
     tally: tally ? { h: tally.h, g: tally.g, n: tally.n } : newTally(),
     log: [],
     resign: null,
@@ -53,11 +67,21 @@ function replay(g) {
   let table = null; // { by, cards, play } the cards to beat, or null when leading
   let winner = null;
   let last = { h: null, g: null }; // what each player did most recently in this trick
+  const gave = { h: null, g: null }; // the tribute card each player gave
+  let gifts = g.tribute ? 0 : 2; // tribute gifts made so far; play starts after two
   let ok = 0;
   for (const e of g.log) {
     if (winner || !e || e.by !== turn || !Array.isArray(e.cards)) break;
     const them = other(turn);
-    if (e.cards.length === 0) {
+    if (gifts < 2) {
+      const c = e.cards[0];
+      if (e.cards.length !== 1 || hands[turn].indexOf(c) < 0) break;
+      hands[turn] = hands[turn].filter((x) => x !== c);
+      hands[them] = hands[them].concat([c]).sort((a, b) => a - b);
+      gave[turn] = c;
+      gifts++;
+      turn = them;
+    } else if (e.cards.length === 0) {
       if (!table) break;
       if (g.rules.must && canBeat(hands[turn], g.rules, table.play, hands[them].length === 1)) break;
       last[turn] = { pass: true };
@@ -79,21 +103,22 @@ function replay(g) {
     }
     ok++;
   }
-  return { hands, played, bombs, turn, table, winner, last, ok, rest: dealt.rest };
+  return { hands, played, bombs, turn, table, winner, last, gave, tribute: gifts < 2, ok, rest: dealt.rest };
 }
 
 const cache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
 // Everything the screen needs about a game, derived from the log.
 export function info(g) {
-  const key = g.seed + ':' + g.first + ':' + g.rules.deck + g.rules.must + ':' + g.log.length + ':' + g.resign;
+  const key =
+    g.seed + ':' + g.first + ':' + g.tribute + ':' + g.rules.deck + g.rules.jokers + g.rules.must + ':' + g.log.length + ':' + g.resign;
   if (cache) {
     const hit = cache.get(g);
     if (hit && hit.key === key) return hit.d;
   }
   const d = replay(g);
   if (!d.winner && g.resign) d.winner = other(g.resign);
-  d.phase = d.winner ? 'over' : 'play';
+  d.phase = d.winner ? 'over' : d.tribute ? 'tribute' : 'play';
   d.result = d.winner ? scoreOf(d, g) : null;
   if (cache) cache.set(g, { key, d });
   return d;
@@ -136,11 +161,15 @@ export function canPass(g, d, me) {
   return !g.rules.must || !canBeat(d.hands[me], g.rules, d.table.play, oppOne(d, me));
 }
 
-// Why `me` can't play these cards now, or ''.
+// Why `me` can't play these cards now, or ''. During the tribute, "playing" a card gives it.
 export function moveProblem(g, me, cards) {
   const d = info(g);
-  if (d.phase !== 'play') return 'The game is over.';
+  if (d.phase === 'over') return 'The game is over.';
   if (d.turn !== me) return 'Wait for your turn.';
+  if (d.phase === 'tribute') {
+    if (cards.length !== 1) return 'Pick one card to give.';
+    return d.hands[me].indexOf(cards[0]) >= 0 ? '' : 'That card is not in your hand.';
+  }
   return playProblem(d.hands[me], cards, g.rules, d.table ? d.table.play : null, oppOne(d, me));
 }
 
@@ -168,6 +197,7 @@ export function publicState(g, me) {
     out.rules = g.rules;
     out.seed = g.seed;
     out.first = g.first;
+    out.tribute = g.tribute;
     out.tally = g.tally;
   }
   return out;
@@ -181,7 +211,7 @@ function cleanTally(t) {
 
 function cleanCards(cards) {
   if (!Array.isArray(cards) || cards.length > 20) return null;
-  for (const c of cards) if (!Number.isInteger(c) || c < 0 || c > 51) return null;
+  for (const c of cards) if (!Number.isInteger(c) || c < 0 || c > BIG_JOKER) return null;
   return cards.slice().sort((a, b) => a - b);
 }
 
@@ -194,9 +224,12 @@ export function applyPeer(game, me, msg) {
   if (me === 'g') {
     const rules = normalizeRules(msg.rules);
     const first = msg.first === 'h' || msg.first === 'g' ? msg.first : null;
+    const tribute = msg.tribute === 'h' || msg.tribute === 'g' ? msg.tribute : null;
     if (!Number.isInteger(msg.gid) || !Number.isInteger(msg.seed) || !first) return { game: g, changed, reset };
-    if (msg.gid !== g.gid || msg.seed !== g.seed || !sameRules(rules, g.rules) || first !== g.first) {
-      g = newGame(msg.gid, rules, msg.seed, first, cleanTally(msg.tally));
+    if (
+      msg.gid !== g.gid || msg.seed !== g.seed || !sameRules(rules, g.rules) || first !== g.first || tribute !== g.tribute
+    ) {
+      g = newGame(msg.gid, rules, msg.seed, first, cleanTally(msg.tally), tribute);
       changed = true;
       reset = true;
     }
@@ -207,7 +240,7 @@ export function applyPeer(game, me, msg) {
     g.peer.again = Boolean(msg.again);
     changed = true;
   }
-  if (msg.resign === other(me) && !g.resign && info(g).phase === 'play') {
+  if (msg.resign === other(me) && !g.resign && info(g).phase !== 'over') {
     g.resign = msg.resign;
     changed = true;
   }
@@ -234,21 +267,24 @@ export function applyPeer(game, me, msg) {
 export function hostAdvance(g, roomSeed) {
   const d = info(g);
   if (d.phase === 'over' && g.again && g.peer.again) {
-    return newGame(g.gid + 1, g.rules, dealSeed(roomSeed, g.gid + 1), d.winner, tallyAfter(g));
+    return newGame(g.gid + 1, g.rules, dealSeed(roomSeed, g.gid + 1), d.winner, tallyAfter(g), other(d.winner));
   }
   return g;
 }
 
 // Has anything happened that would be lost by starting over?
 export function inProgress(g) {
-  return g.log.length > 0 && info(g).phase === 'play';
+  return g.log.length > 0 && info(g).phase !== 'over';
 }
 
-// Cards nobody can see: the face-down rest of the deck plus the other player's hand. Used by the
-// card counter, which shows how many of each rank are still out of sight.
+// Cards nobody can see: the face-down rest of the deck plus the other player's hand, except the
+// tribute card you gave them. Used by the card counter, which shows how many of each rank are
+// still out of sight.
 export function unseen(g, d, me) {
-  const n = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  d.hands[other(me)].forEach((c) => n[rankOf(c)]++);
+  const n = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  d.hands[other(me)].forEach((c) => {
+    if (c !== d.gave[me]) n[rankOf(c)]++;
+  });
   d.rest.forEach((c) => n[rankOf(c)]++);
   return n;
 }

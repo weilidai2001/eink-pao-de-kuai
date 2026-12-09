@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   A,
+  BIG_JOKER,
   K,
+  SMALL_JOKER,
   TWO,
   beats,
   canBeat,
   card,
   deal,
   deckFor,
+  describe,
   firstLeader,
   noPlayReason,
   normalizeRules,
@@ -22,8 +25,11 @@ import { canPass, info, newGame, pass, play, scoreOf, tallyAfter } from '../js/m
 
 const R16 = normalizeRules({ deck: '16' });
 const R15 = normalizeRules({ deck: '15' });
+const R16N = normalizeRules({ deck: '16', jokers: false });
+const R15N = normalizeRules({ deck: '15', jokers: false });
 
 // Cards by rank name, suits assigned in turn so repeats are distinct cards: h('3 3 4') = ♠3 ♥3 ♠4.
+// 'sj' and 'BJ' are the small and big joker.
 const NAMES = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
 function h(text) {
   const used = {};
@@ -31,6 +37,8 @@ function h(text) {
     .split(/\s+/)
     .filter(Boolean)
     .map((t) => {
+      if (t === 'sj') return SMALL_JOKER;
+      if (t === 'BJ') return BIG_JOKER;
       const r = NAMES.indexOf(t);
       if (r < 0) throw new Error('bad rank ' + t);
       used[r] = (used[r] || 0) + 1;
@@ -42,11 +50,14 @@ function read(text, rules) {
   return readPlay(h(text), rules || R16, null);
 }
 
-test('decks: 48 cards for 16 each, 45 for 15 each, one 2 in both', () => {
-  const d16 = deckFor(R16);
-  const d15 = deckFor(R15);
+test('decks: 48 cards for 16 each, 45 for 15 each, one 2 in both, plus two jokers', () => {
+  const d16 = deckFor(R16N);
+  const d15 = deckFor(R15N);
   assert.equal(d16.length, 48);
   assert.equal(d15.length, 45);
+  assert.equal(R16.jokers, true, 'jokers are in by default');
+  assert.deepEqual(deckFor(R16).slice(-2), [SMALL_JOKER, BIG_JOKER]);
+  assert.equal(deckFor(R15).length, 47);
   assert.equal(d16.filter((c) => rankOf(c) === TWO).length, 1);
   assert.equal(d16.filter((c) => rankOf(c) === A).length, 3);
   assert.equal(d15.filter((c) => rankOf(c) === A).length, 1);
@@ -54,15 +65,16 @@ test('decks: 48 cards for 16 each, 45 for 15 each, one 2 in both', () => {
 });
 
 test('deal: same seed, same hands; no card twice; a face-down third hand', () => {
-  for (const rules of [R16, R15]) {
+  for (const rules of [R16, R15, R16N, R15N]) {
     const a = deal(rules, 1234);
     const b = deal(rules, 1234);
     assert.deepEqual(a, b);
     const per = rules.deck === '16' ? 16 : 15;
+    const size = deckFor(rules).length;
     assert.equal(a.h.length, per);
     assert.equal(a.g.length, per);
-    assert.equal(a.rest.length, per);
-    assert.equal(new Set(a.h.concat(a.g, a.rest)).size, per * 3);
+    assert.equal(a.rest.length, size - 2 * per);
+    assert.equal(new Set(a.h.concat(a.g, a.rest)).size, size);
     assert.notDeepEqual(deal(rules, 1235).h, a.h);
   }
   // ♠3 leads; if nobody was dealt it, ♠4, and so on.
@@ -84,7 +96,8 @@ test('readings: the basic shapes', () => {
   assert.equal(read('3 3 4 4 5 5').len, 3);
   assert.equal(read('3 3 4 4 6 6'), null, 'pairs must be in a row');
   assert.equal(read('3 4 5 6 7').type, 'straight');
-  assert.equal(read('3 4 5 6'), null, 'a straight needs five cards');
+  assert.equal(read('3 4 5 6').type, 'straight', 'a straight of four');
+  assert.equal(read('3 4 5'), null, 'a straight needs four cards');
   assert.equal(read('10 J Q K A').type, 'straight');
   assert.equal(read('J Q K A 2'), null, 'a 2 never goes in a straight');
   assert.equal(read('2 2 A A'), null);
@@ -109,9 +122,28 @@ test('readings: a triple goes alone, with one card, or with a pair; planes likew
   assert.equal(read('3 3 3 5 5 5'), null, 'a plane must be in a row');
 });
 
+test('jokers: small beats a 2, big beats small, both together are the biggest bomb', () => {
+  assert.ok(beats(read('sj'), read('2')));
+  assert.ok(beats(read('BJ'), read('sj')));
+  assert.ok(!beats(read('sj'), read('BJ')));
+  const rocket = read('sj BJ');
+  assert.equal(rocket.type, 'bomb');
+  assert.equal(describe(rocket), 'BOMB! Both jokers');
+  assert.ok(beats(rocket, read('A A A')), 'beats three aces');
+  assert.ok(beats(rocket, read('K K K K')));
+  assert.ok(!beats(read('A A A'), rocket));
+  assert.equal(read('J Q K A sj'), null, 'no jokers in a straight');
+  assert.equal(read('9 9 9 sj').kick, 1, 'a joker can go with a triple');
+  assert.equal(read('9 9 9 sj BJ'), null, 'the two jokers are not a pair');
+  assert.deepEqual(plays(h('3 sj BJ'), R16, read('2'), false).map((p) => p.play.type), ['single', 'single', 'bomb']);
+  const t = plays(h('5 9 9 9 sj BJ'), R16, read('3 3 3 4'), false);
+  assert.deepEqual(t[0].cards.map(rankOf), [2, 6, 6, 6], 'extras keep the two jokers together');
+});
+
 test('noPlayReason says what is wrong', () => {
   assert.match(noPlayReason(h('6 6 7 7')), /at least 3 pairs/);
-  assert.match(noPlayReason(h('3 4 5 6')), /at least 5 cards/);
+  assert.match(noPlayReason(h('3 4 5')), /at least 4 cards/);
+  assert.match(noPlayReason(h('Q K A 2')), /can’t have a 2 or a joker/);
   assert.match(noPlayReason(h('8 8 8 9 A')), /alone, with 1 card, or with a pair/);
   assert.match(noPlayReason(h('3 5')), /don’t make a play/);
 });
@@ -188,6 +220,47 @@ test('must-beat is off unless the host turns it on', () => {
     assert.ok(canBeat(d.hands.g, rules, d.table.play, false), 'the other player can beat it');
     assert.equal(pass(g, 'g'), !rules.must, rules.must ? 'must beat' : 'may pass anyway');
   }
+});
+
+test('tribute: the loser gives a card of their choice, gets one back, and leads', () => {
+  let seed = 1;
+  while (deal(R16, seed).g.indexOf(SMALL_JOKER) >= 0 && deal(R16, seed).g.indexOf(BIG_JOKER) >= 0) seed++;
+  const g = newGame(2, R16, seed, 'h', null, 'g');
+  assert.equal(g.tribute, 'g');
+  assert.equal(g.first, 'g', 'the loser leads');
+  let d = info(g);
+  assert.equal(d.phase, 'tribute');
+  assert.equal(d.turn, 'g');
+  assert.ok(!pass(g, 'g'), 'no passing the tribute');
+  assert.ok(!play(g, 'h', [d.hands.h[0]]), 'the winner waits for the tribute');
+  assert.ok(!play(g, 'g', d.hands.g.slice(0, 2)), 'one card only');
+  const gift = d.hands.g[3];
+  assert.ok(play(g, 'g', [gift]));
+  d = info(g);
+  assert.equal(d.phase, 'tribute');
+  assert.equal(d.turn, 'h');
+  assert.equal(d.hands.h.length, 17);
+  assert.ok(d.hands.h.indexOf(gift) >= 0);
+  assert.equal(d.gave.g, gift);
+  const back = d.hands.h[0];
+  assert.ok(play(g, 'h', [back]));
+  d = info(g);
+  assert.equal(d.phase, 'play');
+  assert.equal(d.turn, 'g');
+  assert.equal(d.table, null);
+  assert.equal(d.hands.h.length, 16);
+  assert.equal(d.hands.g.length, 16);
+  assert.ok(d.hands.g.indexOf(back) >= 0);
+  assert.equal(d.played.g, 0, 'a tribute card is not a play (for the never-played double)');
+});
+
+test('no tribute when the loser was dealt both jokers; then the winner leads', () => {
+  let seed = 1;
+  while (!(deal(R16, seed).g.indexOf(SMALL_JOKER) >= 0 && deal(R16, seed).g.indexOf(BIG_JOKER) >= 0)) seed++;
+  const g = newGame(2, R16, seed, 'h', null, 'g');
+  assert.equal(g.tribute, null);
+  assert.equal(g.first, 'h');
+  assert.equal(info(g).phase, 'play');
 });
 
 test('a game: turns, passing, must-beat, winning and scoring', () => {
