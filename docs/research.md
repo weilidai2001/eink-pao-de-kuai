@@ -1,0 +1,106 @@
+# Research: Pao De Kuai rules and existing games (December 2026)
+
+Goal: two people play Pao De Kuai (跑得快, "Run Fast") against each other, one on a Boox Note Air 2
+(10.3" black-and-white e-ink) and one on a laptop. The game must be a static page (GitHub Pages,
+no server of our own).
+
+Pao De Kuai is a regional climbing game with many house rules, so sources disagree. Below is what
+we chose and why. The Chinese Baidu Baike page returned 403, pagat.com has no page for the game,
+and zh.wikipedia's 跑得快 article describes a different 54-card game, so the sources are the
+[Baidu Baike English page](https://baike.baidu.com/en/item/Run%20Fast/22746), rule pages from game
+sites, and open-source implementations.
+
+## The deck
+
+| Version | Cards | Removed | Sources |
+|---|---|---|---|
+| 16 each (default) | 48 | jokers, ♥2 ♦2 ♣2, ♠A | [jingyan](https://jingyan.baidu.com/article/1876c852869798c80a137674.html), [gameabc](https://wap.gameabc.com/project/201912/664.html), [91sui](https://www.91sui.com/Home/GameDetail?id=2), [80166](https://www.80166.com/guide/rule/pdk.html), [joypip](https://joypip.com/zh-cn/game/paodekuai/), [hi8](https://hi8.com/g/paodekuai) |
+| 15 each | 45 | jokers, ♥2 ♦2 ♣2, ♥A ♦A ♣A, one K | [jipaiqi](https://www.jipaiqi.com/blog/20250212-pao-de-kuai-ji-pai.html) |
+
+Sources disagree on which king leaves the 15-card deck (♦K or ♠K); we remove ♠K, following
+gameabc's two-player page.
+
+## Two players
+
+The game is usually played by three. For two, the 48 cards are dealt 16 each and the other 16 are
+set aside unseen for the whole game ([gameabc 关牌](https://www.gameabc.com/news/201906/5445.html),
+[tcy365](https://m.tcy365.com/news/d22884.html)). That keeps the game uncertain: you never know
+which cards the other player holds. 多乐跑得快 offers a two-player "单挑" room
+([App Store](https://apps.apple.com/app/id1076227166)).
+
+The holder of ♠3 leads the first game; if ♠3 is in the unused pile, the ♠4 holder, and so on
+([gameabc 关牌](https://www.gameabc.com/news/201906/5445.html)). Some rules make the first play
+include ♠3; [sdcb/pao-de-kuai](https://github.com/sdcb/pao-de-kuai) does not, and neither do we.
+The winner leads the next game ([joypip](https://joypip.com/zh-cn/game/paodekuai/)).
+
+## Plays
+
+3 is lowest, then up to K, A, and 2 highest; suits never decide anything else.
+
+| Play | Rule here | Notes |
+|---|---|---|
+| Single, pair | | |
+| Pairs in a row (连对) | 2+ pairs, up to A | some regions need 3+ |
+| Straight (顺子) | 5+ cards, 3 to A, no 2, no wrap | Baidu Baike EN alone allows A2345 |
+| Three with two (三带二) | any two extra cards | gameabc's two-player rules want a pair |
+| Plane (飞机) | 2+ triples in a row, 2 extras each | 80166 also allows bare triples in a row |
+| Three alone, three with one | only as your last cards | [sohu](https://www.sohu.com/a/393374165_120099902), [tianhe1986](https://github.com/tianhe1986/PaoDeKuaiServer) |
+| Bomb (炸弹) | four of a kind; AAA in the 16-card game | AAA is the biggest bomb per sohu; no source has KKK as a bomb |
+| Four with extras | not allowed | 91sui and hi8 forbid it; some apps make it a setting |
+
+A play must be the same kind, the same number of cards and higher; triples and planes compare the
+triples only. A bomb beats anything but a bigger bomb.
+
+## Special rules
+
+- **Must beat (有牌必压).** If you can beat the cards, bombs included, you must
+  ([80166](https://www.80166.com/guide/rule/pdk.html), [hi8](https://hi8.com/g/paodekuai)). Many
+  rooms play without it, so the host can switch it off.
+- **One card left (报单).** When the other player is down to one card, a single you play must be
+  your highest card ([80166](https://www.80166.com/guide/rule/pdk.html),
+  [hi8](https://hi8.com/g/paodekuai)). With three players, breaking this makes you pay for everyone
+  (包赔); with two there is only one loser, so the app simply enforces it.
+- **Last cards.** If a play empties your hand, a triple may go with fewer than two extras and a
+  plane with fewer wings, and it still beats a full one
+  ([joypip](https://joypip.com/zh-cn/game/paodekuai/), [sohu](https://www.sohu.com/a/393374165_120099902)).
+- **After a pass** the player who played last leads anything. With two players, one pass ends the
+  round.
+
+## Scoring
+
+- The loser pays one point per card left ([91sui](https://www.91sui.com/Home/GameDetail?id=2)).
+- Double if they never played a card (被关, [hi8](https://hi8.com/g/paodekuai)).
+- Nothing if they were down to one card
+  ([80166](https://www.80166.com/guide/rule/pdk.html), [sdcb](https://github.com/sdcb/pao-de-kuai)).
+- Bombs: sources range from no score (most apps) to 10 each, sometimes only if not beaten. We give
+  10 for a bomb that isn't answered by a bigger one ([91sui](https://www.91sui.com/Home/GameDetail?id=2)).
+
+## What existing games do, and what we copied
+
+| Pattern | Where | Here |
+|---|---|---|
+| Hint button (提示), one legal play per press | hi8, 多乐 | **Hint**, cycles through plays, cheapest first |
+| Pass only when nothing beats, automatic pass | hi8 | Pass is disabled while you can beat; auto-pass is a menu option (off by default, so players see why) |
+| Card counter (记牌器), unseen count per rank | hi8, jipaiqi | Menu option; counts the face-down pile as unseen |
+| Raise picked cards | most apps | Picked cards turn black: a raise is a small shift on e-ink, inversion is unmistakable |
+| Drag across cards to pick a run | hi8 | Not copied: dragging is laggy on e-ink |
+| 20-second turn timer, auto-play | joypip | Not copied: this is for relaxed family games |
+
+Open-source engines ([sdcb/pao-de-kuai](https://github.com/sdcb/pao-de-kuai),
+[esrrhs/paodekuai_ai](https://github.com/esrrhs/paodekuai_ai),
+[tianhe1986/PaoDeKuaiServer](https://github.com/tianhe1986/PaoDeKuaiServer)) all classify a play
+from a 13-slot count of ranks into a type with a key rank and length, and allow a pass only when the
+set of beating plays is empty. `js/rules.js` works the same way.
+
+## The e-ink browser and networking
+
+Same constraints and design as [eink-battleship](https://github.com/weilidai2001/eink-battleship):
+JavaScript written to ES2018 (checked with acorn) for the Boox's old WebView; no CSS `inset`,
+`aspect-ratio`, `min()/max()/clamp()` or flex `gap`; a small MQTT client; every public broker at
+once, including one on port 443 for networks that block 8084/8884; full-state sync with revision
+numbers so lost or repeated messages and reloads recover.
+
+The game is a log of turns ({ by, cards }, no cards for a pass) plus a deal seed. Turns strictly
+alternate, so only one device can ever add the next entry, and each device checks the other's
+turns against the same rules before accepting them. The tests play full games over a simulated
+relay that drops 25% and duplicates 20% of messages.
