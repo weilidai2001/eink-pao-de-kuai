@@ -143,12 +143,13 @@ test('next game: both ask, the host deals game 2, the winner leads, scores carry
 
 test('a page reload mid-game resumes from saved state', () => {
   const w = world(7, normalizeRules({}));
-  for (let t = 0; t < 10 * 60 * 1000 && w.players.h.game.log.length < 8; t += 50) {
+  for (let t = 0; t < 10 * 60 * 1000 && w.players.h.game.log.length < 6; t += 50) {
     w.step(50);
     act(w, 'h');
     act(w, 'g');
   }
-  assert.ok(w.players.h.game.log.length >= 8);
+  assert.ok(w.players.h.game.log.length >= 6);
+  assert.equal(info(w.players.g.game).phase, 'play', 'still playing when the page reloads');
   const saved = JSON.parse(JSON.stringify({ game: w.players.g.game, rev: w.players.g.rev }));
   w.set('g', new Session({ role: 'g', game: saved.game, rev: saved.rev, send: w.sendFrom('g'), now: w.clock }));
   assert.ok(runGame(w, 30 * 60 * 1000));

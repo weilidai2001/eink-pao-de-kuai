@@ -23,10 +23,11 @@ same approach as [eink-battleship](https://github.com/weilidai2001/eink-battlesh
   can switch to the 15-card version (45 cards).
 - 3 is lowest, 2 is highest. The holder of ♠3 (or ♠4 if ♠3 wasn't dealt) leads the first game;
   the winner leads the next.
-- Plays: single, pair, pairs in a row, straight of 5+, three of a kind + 2, plane (triples in a
-  row + 2 each), bomb (four of a kind, or three aces in the 16-card game).
-- Must beat if you can (the host can turn this off). When the other player has one card left, a
-  single must be your highest card. Your last cards may be a triple or plane with fewer extras.
+- Plays: single, pair, 3+ pairs in a row, straight of 5+, three of a kind (alone, with 1 card,
+  or with a pair), plane (triples in a row, alone or with 1 card or a pair each), bomb (four of a
+  kind, or three aces in the 16-card game). An answer has the same shape and the same extras.
+- You may always pass; the host can turn on "must beat if you can". When the other player has
+  one card left, a single must be your highest card.
 - Loser pays a point per card left, double if they never played, nothing for one card. A bomb that
   isn't beaten by a bigger one wins 10.
 

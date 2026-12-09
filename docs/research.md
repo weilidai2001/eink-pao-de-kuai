@@ -40,11 +40,10 @@ The winner leads the next game ([joypip](https://joypip.com/zh-cn/game/paodekuai
 | Play | Rule here | Notes |
 |---|---|---|
 | Single, pair | | |
-| Pairs in a row (连对) | 2+ pairs, up to A | some regions need 3+ |
+| Pairs in a row (连对) | 3+ pairs, up to A | some regions allow 2; we play 3+ (house rule) |
 | Straight (顺子) | 5+ cards, 3 to A, no 2, no wrap | Baidu Baike EN alone allows A2345 |
-| Three with two (三带二) | any two extra cards | gameabc's two-player rules want a pair |
-| Plane (飞机) | 2+ triples in a row, 2 extras each | 80166 also allows bare triples in a row |
-| Three alone, three with one | only as your last cards | [sohu](https://www.sohu.com/a/393374165_120099902), [tianhe1986](https://github.com/tianhe1986/PaoDeKuaiServer) |
+| Three of a kind (三张, 三带一, 三带对) | alone, with one card, or with a pair; never two different cards | house rule, as gameabc's two-player rules (a pair); many apps want exactly two extras |
+| Plane (飞机) | 2+ triples in a row, alone, or with one card or one pair per triple | 80166 also allows bare triples in a row |
 | Bomb (炸弹) | four of a kind; AAA in the 16-card game | AAA is the biggest bomb per sohu; no source has KKK as a bomb |
 | Four with extras | not allowed | 91sui and hi8 forbid it; some apps make it a setting |
 
@@ -55,14 +54,16 @@ triples only. A bomb beats anything but a bigger bomb.
 
 - **Must beat (有牌必压).** If you can beat the cards, bombs included, you must
   ([80166](https://www.80166.com/guide/rule/pdk.html), [hi8](https://hi8.com/g/paodekuai)). Many
-  rooms play without it, so the host can switch it off.
+  rooms play without it. It started on by default, but in play it felt like a broken Pass button,
+  so it is now off by default and the host can switch it on.
 - **One card left (报单).** When the other player is down to one card, a single you play must be
   your highest card ([80166](https://www.80166.com/guide/rule/pdk.html),
   [hi8](https://hi8.com/g/paodekuai)). With three players, breaking this makes you pay for everyone
   (包赔); with two there is only one loser, so the app simply enforces it.
-- **Last cards.** If a play empties your hand, a triple may go with fewer than two extras and a
-  plane with fewer wings, and it still beats a full one
+- **Last cards.** Rules that make a triple carry two extras let your last cards go with fewer
   ([joypip](https://joypip.com/zh-cn/game/paodekuai/), [sohu](https://www.sohu.com/a/393374165_120099902)).
+  Here a triple may always go alone or with one card, so there is no special last-cards rule: an
+  answer always has the same extras as the play it beats.
 - **After a pass** the player who played last leads anything. With two players, one pass ends the
   round.
 
@@ -80,7 +81,7 @@ triples only. A bomb beats anything but a bigger bomb.
 | Pattern | Where | Here |
 |---|---|---|
 | Hint button (提示), one legal play per press | hi8, 多乐 | **Hint**, cycles through plays, cheapest first |
-| Pass only when nothing beats, automatic pass | hi8 | Pass is disabled while you can beat; auto-pass is a menu option (off by default, so players see why) |
+| Pass only when nothing beats, automatic pass | hi8 | Off by default: you may always pass. With must-beat on, Pass is disabled while you can beat; auto-pass is a menu option |
 | Card counter (记牌器), unseen count per rank | hi8, jipaiqi | Menu option; counts the face-down pile as unseen |
 | Raise picked cards | most apps | Picked cards turn black: a raise is a small shift on e-ink, inversion is unmistakable |
 | Drag across cards to pick a run | hi8 | Not copied: dragging is laggy on e-ink |

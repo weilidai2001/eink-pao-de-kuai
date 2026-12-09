@@ -1,6 +1,6 @@
 // Fast start on a slow e-ink browser: serve the app shell from cache, refresh it in the background.
 // The game itself always needs the network (the two devices meet through a relay).
-const CACHE = 'eink-pao-de-kuai-v1';
+const CACHE = 'eink-pao-de-kuai-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -21,7 +21,7 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(ASSETS))
+      .then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });

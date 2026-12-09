@@ -16,6 +16,7 @@ import {
   other,
   plays,
   rankOf,
+  noPlayReason,
   readPlay,
   readings,
   rulesSummary,
@@ -98,7 +99,12 @@ function load() {
   } catch (err) {
     d = null;
   }
-  if (!d || d.v !== 1) d = { v: 1 };
+  if (d && d.v === 1) {
+    // v1 had different triple and pairs-in-a-row rules, so its games can't be replayed now: keep
+    // the settings and deck, drop the room. It also hosted with must-beat on by default.
+    d = { v: 2, settings: d.settings, rules: { deck: d.rules && d.rules.deck } };
+  }
+  if (!d || d.v !== 2) d = { v: 2 };
   d.settings = Object.assign({ counter: false, autoPass: false }, d.settings);
   d.rules = normalizeRules(d.rules);
   if (!d.room || !d.game) {
@@ -438,16 +444,16 @@ function renderPlay() {
       if (myTurn) {
         const why = moveProblem(g, me, picked);
         pickOk = !why;
-        pick = why ? '✗ ' + why : '✓ ' + describe(readPlay(picked, g.rules, picked.length === hand.length, table));
+        pick = why ? '✗ ' + why : '✓ ' + describe(readPlay(picked, g.rules, table));
       } else {
-        const rs = readings(picked, g.rules, picked.length === hand.length);
-        pick = rs.length ? describe(rs[0]) + ' (play it on your turn)' : '✗ Those cards don’t make a play.';
+        const rs = readings(picked, g.rules);
+        pick = rs.length ? describe(rs[0]) + ' (play it on your turn)' : '✗ ' + noPlayReason(picked);
       }
     } else if (notice) pick = notice;
     else if (myTurn) {
       if (!table) pick = one ? 'Lead anything. A single must be your highest card.' : 'Tap cards to lead with, or tap Hint.';
       else if (!canBeat(hand, g.rules, table, one)) pick = 'Nothing in your hand beats it. Tap Pass.';
-      else pick = 'Beat it with ' + shapeWord(table) + ' (higher), or a bomb.' + (g.rules.must ? '' : ' Or pass.');
+      else pick = 'Beat it with ' + shapeWord(table) + ' (higher), or a bomb.' + (g.rules.must ? ' Must-beat rule: no passing.' : ' Or pass.');
     } else if (!session.peerOnline()) pick = 'The other player is away. The game carries on when they are back.';
     else pick = 'You can pick cards while you wait.';
   } else pick = notice;
@@ -693,7 +699,7 @@ function doPass() {
     const g = session.game;
     const d = info(g);
     if (d.turn === me && !d.table) notice = 'You are leading: you can’t pass.';
-    else if (d.turn === me && g.rules.must) notice = 'You can beat it, so you must. Tap Hint to see how.';
+    else if (d.turn === me && g.rules.must) notice = 'Must-beat rule: you can beat it, so you have to. Tap Hint.';
   }
   render();
 }
@@ -1051,6 +1057,16 @@ function init() {
   else render();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    // When a new version takes over, reload once so both players run the same rules. The game is
+    // saved, so a reload mid-game is safe. No reload on the very first visit (no old version).
+    if (navigator.serviceWorker.controller) {
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloading) return;
+        reloading = true;
+        location.reload();
+      });
+    }
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 }

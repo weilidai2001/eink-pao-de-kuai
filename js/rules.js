@@ -45,8 +45,9 @@ export function other(p) {
 // ---- rules the host can pick ------------------------------------------------------------
 
 // deck '16': 48 cards, 16 each. deck '15': 45 cards, 15 each. See DECKS.
-// must: if you can beat the cards on the table you have to (有牌必压); otherwise you may pass.
-export const DEFAULT_RULES = { deck: '16', must: true };
+// must: if you can beat the cards on the table you have to (有牌必压). Off by default: players
+// expect to be able to hold cards back, so the host has to switch it on.
+export const DEFAULT_RULES = { deck: '16', must: false };
 
 export const RULE_CHOICES = {
   deck: [
@@ -54,8 +55,8 @@ export const RULE_CHOICES = {
     ['15', '15 cards each'],
   ],
   must: [
-    [true, 'Must beat if you can'],
     [false, 'May always pass'],
+    [true, 'Must beat if you can'],
   ],
 };
 
@@ -63,7 +64,7 @@ export function normalizeRules(r) {
   const x = r && typeof r === 'object' ? r : {};
   return {
     deck: x.deck === '15' ? '15' : '16',
-    must: x.must !== false,
+    must: x.must === true,
   };
 }
 
@@ -155,11 +156,10 @@ function isTripleBomb(rank, rules) {
   return (DECKS[rules.deck] || DECKS['16']).tripleBomb === rank;
 }
 
-// Every way `cards` can be read as one play. `whole` means these are all of the player's cards:
-// only then may a triple go out with fewer than two extra cards, or a plane with fewer wings.
+// Every way `cards` can be read as one play.
 // A reading is { type, rank, len, kick, n }: rank is the highest rank of the main part, len the
-// number of ranks in a run, kick the number of extra cards.
-export function readings(cards, rules, whole) {
+// number of ranks in a run, kick the number of extra cards (for a triple: 0, 1, or 2 as a pair).
+export function readings(cards, rules) {
   const n = cards.length;
   const out = [];
   if (!n) return out;
@@ -175,7 +175,7 @@ export function readings(cards, rules, whole) {
     else if (k === 4) out.push({ type: 'bomb', rank: top, len: 1, kick: 0, n });
     else if (k === 3) {
       if (isTripleBomb(top, rules)) out.push({ type: 'bomb', rank: top, len: 1, kick: 0, n });
-      else if (whole) out.push({ type: 'trio', rank: top, len: 1, kick: 0, n });
+      else out.push({ type: 'trio', rank: top, len: 1, kick: 0, n });
     }
     return out;
   }
@@ -184,17 +184,20 @@ export function readings(cards, rules, whole) {
   for (let i = 1; i < ranks.length; i++) if (ranks[i] !== ranks[i - 1] + 1) run = false;
   if (run && top <= A) {
     if (n >= 5 && ranks.every((r) => cnt[r] === 1)) out.push({ type: 'straight', rank: top, len: n, kick: 0, n });
-    if (ranks.every((r) => cnt[r] === 2)) out.push({ type: 'pairs', rank: top, len: ranks.length, kick: 0, n });
+    if (ranks.length >= 3 && ranks.every((r) => cnt[r] === 2)) {
+      out.push({ type: 'pairs', rank: top, len: ranks.length, kick: 0, n });
+    }
   }
 
-  // A triple with two extra cards, or a plane: two or more triples in a row with two extras each.
+  // A triple alone, with one card, or with a pair. A plane is two or more triples in a row: alone,
+  // with one card per triple, or with one pair per triple.
   for (let lo = 0; lo <= A; lo++) {
     if (cnt[lo] < 3 || isTripleBomb(lo, rules)) continue;
     for (let hi = lo; hi <= A && cnt[hi] >= 3 && !isTripleBomb(hi, rules); hi++) {
       const len = hi - lo + 1;
       const kick = n - 3 * len;
       if (kick < 0) break;
-      if (kick === 2 * len || (whole && kick < 2 * len)) {
+      if (kick === 0 || kick === len || (kick === 2 * len && restIsPairs(cnt, lo, hi))) {
         out.push({ type: len === 1 ? 'trio' : 'plane', rank: hi, len, kick, n });
       }
     }
@@ -202,18 +205,40 @@ export function readings(cards, rules, whole) {
   return out;
 }
 
+// After taking three of each rank lo..hi, is what's left made only of pairs?
+function restIsPairs(cnt, lo, hi) {
+  for (let r = 0; r <= TWO; r++) {
+    const left = cnt[r] - (r >= lo && r <= hi ? 3 : 0);
+    if (left % 2) return false;
+  }
+  return true;
+}
+
+// Why these cards make no play at all, in words a child can follow.
+export function noPlayReason(cards) {
+  const cnt = counts(cards);
+  const ranks = [];
+  for (let r = 0; r <= TWO; r++) if (cnt[r]) ranks.push(r);
+  let run = true;
+  for (let i = 1; i < ranks.length; i++) if (ranks[i] !== ranks[i - 1] + 1) run = false;
+  if (run && ranks.length === 2 && ranks.every((r) => cnt[r] === 2)) return 'Pairs in a row need at least 3 pairs.';
+  if (run && ranks.length >= 2 && ranks.every((r) => cnt[r] === 1)) return 'A straight needs at least 5 cards.';
+  if (ranks.some((r) => cnt[r] >= 3)) return 'A triple goes alone, with 1 card, or with a pair.';
+  return 'Those cards don’t make a play.';
+}
+
 // Does play `p` beat `table` (null when leading)?
 export function beats(p, table) {
   if (!table) return true;
   if (p.type === 'bomb') return table.type !== 'bomb' || p.rank > table.rank;
   if (table.type === 'bomb') return false;
-  return p.type === table.type && p.len === table.len && p.rank > table.rank && p.kick <= table.kick;
+  return p.type === table.type && p.len === table.len && p.kick === table.kick && p.rank > table.rank;
 }
 
 // The reading used for these cards: the first that beats the table. Deterministic, so both
 // devices read a play the same way.
-export function readPlay(cards, rules, whole, table) {
-  const rs = readings(cards, rules, whole);
+export function readPlay(cards, rules, table) {
+  const rs = readings(cards, rules);
   for (const r of rs) if (beats(r, table)) return r;
   return null;
 }
@@ -227,9 +252,16 @@ export function describe(p) {
   if (p.type === 'pairs') return p.len + ' pairs in a row';
   if (p.type === 'straight') return 'Straight of ' + p.len;
   if (p.type === 'bomb') return 'BOMB! ' + p.n + ' ' + plural;
-  if (p.type === 'trio') return 'Three ' + plural + (p.kick ? ' + ' + p.kick : '');
-  if (p.type === 'plane') return 'Plane: ' + p.len + ' triples' + (p.kick ? ' + ' + p.kick : '');
+  if (p.type === 'trio') return 'Three ' + plural + extraWords(p);
+  if (p.type === 'plane') return 'Plane: ' + p.len + ' triples' + extraWords(p);
   return '';
+}
+
+// What goes with a triple or plane: ' + 1', ' + a pair', ' + 2 cards', ' + 2 pairs', or nothing.
+function extraWords(p) {
+  if (!p.kick) return '';
+  if (p.kick === p.len) return p.len === 1 ? ' + 1' : ' + ' + p.len + ' cards';
+  return p.len === 1 ? ' + a pair' : ' + ' + p.len + ' pairs';
 }
 
 export function highest(hand) {
@@ -248,13 +280,13 @@ export function playProblem(hand, cards, rules, table, oppOne) {
     if (i < 0) return 'That card is not in your hand.';
     left.splice(i, 1);
   }
-  const whole = left.length === 0;
-  const rs = readings(cards, rules, whole);
-  if (!rs.length) return 'Those cards don’t make a play.';
-  const p = readPlay(cards, rules, whole, table);
+  const rs = readings(cards, rules);
+  if (!rs.length) return noPlayReason(cards);
+  const p = readPlay(cards, rules, table);
   if (!p) {
     const t = rs[0];
-    if (table && t.type !== 'bomb' && table.type !== 'bomb' && (t.type !== table.type || t.len !== table.len)) {
+    const sameShape = t.type === table.type && t.len === table.len && t.kick === table.kick;
+    if (t.type !== 'bomb' && table.type !== 'bomb' && !sameShape) {
       return 'You need ' + shapeWord(table) + ' (or a bomb).';
     }
     return 'Not high enough to beat ' + describe(table) + '.';
@@ -270,8 +302,8 @@ export function shapeWord(p) {
   if (p.type === 'pair') return 'a pair';
   if (p.type === 'pairs') return p.len + ' pairs in a row';
   if (p.type === 'straight') return 'a straight of ' + p.len;
-  if (p.type === 'trio') return 'three of a kind + 2';
-  if (p.type === 'plane') return p.len + ' triples in a row + ' + 2 * p.len;
+  if (p.type === 'trio') return 'three of a kind' + extraWords(p);
+  if (p.type === 'plane') return p.len + ' triples in a row' + extraWords(p);
   return 'a bigger bomb';
 }
 
@@ -297,6 +329,29 @@ function extras(groups, skip, k) {
   return pool.length >= k ? pool.slice(0, k).map((x) => x.c) : null;
 }
 
+// Pick k pairs from outside `skip` ranks: real pairs first, then from triples, lowest first, and
+// break a bomb only as a last resort.
+function extraPairs(groups, skip, k) {
+  const pool = [];
+  for (let r = 0; r <= TWO; r++) {
+    const n = groups[r].length;
+    if (skip.indexOf(r) >= 0 || n < 2) continue;
+    pool.push({ r, key: (n >= 4 ? 3 : n - 2) * 100 + r });
+  }
+  pool.sort((a, b) => a.key - b.key);
+  if (pool.length < k) return null;
+  return [].concat.apply([], pool.slice(0, k).map((x) => groups[x.r].slice(0, 2)));
+}
+
+// A triple or plane body alone, with one card per triple, and with one pair per triple.
+function withExtras(add, groups, body, span) {
+  add(body);
+  const ones = extras(groups, span, span.length);
+  if (ones) add(body.concat(ones));
+  const pairs = extraPairs(groups, span, span.length);
+  if (pairs) add(body.concat(pairs));
+}
+
 // Candidate plays for `hand`, as arrays of cards. With a table, only plays that beat it.
 // Ordered from the cheapest; a play that empties the hand comes first.
 export function plays(hand, rules, table, oppOne) {
@@ -308,8 +363,7 @@ export function plays(hand, rules, table, oppOne) {
     if (!cards || !cards.length) return;
     const key = cards.slice().sort(byRank).join(',');
     if (seen[key]) return;
-    const whole = cards.length === hand.length;
-    const p = readPlay(cards, rules, whole, table);
+    const p = readPlay(cards, rules, table);
     if (!p) return;
     if (oppOne && p.type === 'single' && p.rank < highest(hand)) return;
     seen[key] = true;
@@ -323,10 +377,7 @@ export function plays(hand, rules, table, oppOne) {
     const g = groups[r];
     if (want('single') && g.length >= 1) add([g[0]]);
     if (want('pair') && g.length >= 2) add(g.slice(0, 2));
-    if (want('trio') && g.length >= 3) {
-      const ex = extras(groups, [r], 2);
-      if (ex) add(g.slice(0, 3).concat(ex));
-    }
+    if (want('trio') && g.length >= 3 && !isTripleBomb(r, rules)) withExtras(add, groups, g.slice(0, 3), [r]);
   }
   // Runs: straights, pairs in a row, planes.
   for (let lo = 0; lo <= A; lo++) {
@@ -344,13 +395,11 @@ export function plays(hand, rules, table, oppOne) {
       const span = [];
       for (let r = lo; r <= hi; r++) span.push(r);
       if (len >= 5 && want('straight') && (!table || table.len === len)) add(span.map((r) => groups[r][0]));
-      if (ok2 && len >= 2 && want('pairs') && (!table || table.len === len)) {
+      if (ok2 && len >= 3 && want('pairs') && (!table || table.len === len)) {
         add([].concat.apply([], span.map((r) => groups[r].slice(0, 2))));
       }
       if (ok3 && len >= 2 && want('plane') && (!table || table.len === len)) {
-        const body = [].concat.apply([], span.map((r) => groups[r].slice(0, 3)));
-        const ex = extras(groups, span, 2 * len);
-        if (ex) add(body.concat(ex)); // with fewer wings it must be the whole hand, added above
+        withExtras(add, groups, [].concat.apply([], span.map((r) => groups[r].slice(0, 3))), span);
       }
     }
   }

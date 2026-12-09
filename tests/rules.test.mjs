@@ -10,6 +10,7 @@ import {
   deal,
   deckFor,
   firstLeader,
+  noPlayReason,
   normalizeRules,
   playProblem,
   plays,
@@ -37,8 +38,8 @@ function h(text) {
     });
 }
 
-function read(text, rules, whole) {
-  return readPlay(h(text), rules || R16, Boolean(whole), null);
+function read(text, rules) {
+  return readPlay(h(text), rules || R16, null);
 }
 
 test('decks: 48 cards for 16 each, 45 for 15 each, one 2 in both', () => {
@@ -78,9 +79,10 @@ test('readings: the basic shapes', () => {
   assert.equal(read('7').type, 'single');
   assert.equal(read('7 7').type, 'pair');
   assert.equal(read('7 8'), null);
-  assert.equal(read('3 3 4 4').type, 'pairs');
-  assert.equal(read('3 3 4 4').len, 2);
-  assert.equal(read('3 3 5 5'), null, 'pairs must be in a row');
+  assert.equal(read('3 3 4 4'), null, 'pairs in a row need at least three pairs');
+  assert.equal(read('3 3 4 4 5 5').type, 'pairs');
+  assert.equal(read('3 3 4 4 5 5').len, 3);
+  assert.equal(read('3 3 4 4 6 6'), null, 'pairs must be in a row');
   assert.equal(read('3 4 5 6 7').type, 'straight');
   assert.equal(read('3 4 5 6'), null, 'a straight needs five cards');
   assert.equal(read('10 J Q K A').type, 'straight');
@@ -88,29 +90,38 @@ test('readings: the basic shapes', () => {
   assert.equal(read('2 2 A A'), null);
 });
 
-test('readings: triples, planes and the last-hand allowance', () => {
-  const t = read('9 9 9 3 4');
+test('readings: a triple goes alone, with one card, or with a pair; planes likewise', () => {
+  const t = read('9 9 9');
   assert.equal(t.type, 'trio');
   assert.equal(t.rank, 6);
-  assert.equal(read('9 9 9 3 3').type, 'trio', 'the two extra cards may be a pair');
-  assert.equal(read('9 9 9'), null, 'three alone only as your last cards');
-  assert.equal(read('9 9 9', R16, true).type, 'trio');
-  assert.equal(read('9 9 9 4'), null);
-  assert.equal(read('9 9 9 4', R16, true).kick, 1);
-  const p = read('3 3 3 4 4 4 9 10 J Q');
+  assert.equal(t.kick, 0);
+  assert.equal(read('9 9 9 4').kick, 1);
+  assert.equal(read('9 9 9 3 3').kick, 2);
+  assert.equal(read('9 9 9 3 4'), null, 'not with two different cards');
+  assert.equal(read('3 3 3 4 4 4').kick, 0);
+  const p = read('3 3 3 4 4 4 9 J');
   assert.equal(p.type, 'plane');
   assert.equal(p.len, 2);
-  assert.equal(read('3 3 3 4 4 4 9 10'), null);
-  assert.equal(read('3 3 3 4 4 4 9 10', R16, true).type, 'plane');
-  assert.equal(read('3 3 3 5 5 5 9 10 J Q'), null, 'a plane must be in a row');
+  assert.equal(p.kick, 2);
+  assert.equal(read('3 3 3 4 4 4 9 9 J J').kick, 4);
+  assert.equal(read('3 3 3 4 4 4 9 10 J Q'), null, 'wings are one card or one pair per triple');
+  assert.equal(read('3 3 3 4 4 4 9'), null);
+  assert.equal(read('3 3 3 5 5 5'), null, 'a plane must be in a row');
+});
+
+test('noPlayReason says what is wrong', () => {
+  assert.match(noPlayReason(h('6 6 7 7')), /at least 3 pairs/);
+  assert.match(noPlayReason(h('3 4 5 6')), /at least 5 cards/);
+  assert.match(noPlayReason(h('8 8 8 9 A')), /alone, with 1 card, or with a pair/);
+  assert.match(noPlayReason(h('3 5')), /don’t make a play/);
 });
 
 test('bombs: four of a kind, and three aces with 16 cards', () => {
   assert.equal(read('8 8 8 8').type, 'bomb');
   assert.equal(read('A A A').type, 'bomb');
-  assert.equal(read('A A A', R15), null);
-  assert.equal(read('K K K', R15), null, 'no three-card bomb with 15 cards');
-  assert.equal(read('K K K 3 4', R15).type, 'trio');
+  assert.equal(read('K K K', R15).type, 'trio', 'no three-card bomb with 15 cards');
+  assert.equal(read('K K K 3 3', R15).type, 'trio');
+  assert.equal(read('A A A 3'), null, 'three aces are a bomb, so they take no extras');
   const straight = read('3 4 5 6 7');
   const four = read('8 8 8 8');
   const aces = read('A A A');
@@ -127,9 +138,12 @@ test('beating: same shape, same length, higher', () => {
   assert.ok(beats(read('4 5 6 7 8'), read('3 4 5 6 7')));
   assert.ok(!beats(read('4 5 6 7 8 9'), read('3 4 5 6 7')), 'a straight must be the same length');
   assert.ok(beats(read('2'), read('A')));
-  const lastTrio = readPlay(h('J J J 3'), R16, true, read('9 9 9 3 4'));
-  assert.equal(lastTrio && lastTrio.type, 'trio', 'a short triple beats a full one as your last cards');
-  assert.equal(readPlay(h('J J J 3'), R16, false, read('9 9 9 3 4')), null);
+  assert.ok(beats(read('J J J'), read('9 9 9')));
+  assert.ok(beats(read('J J J 3'), read('9 9 9 4')));
+  assert.ok(beats(read('J J J 3 3'), read('9 9 9 4 4')));
+  assert.ok(!beats(read('J J J 3'), read('9 9 9 4 4')), 'the same extras: one card, or a pair');
+  assert.ok(!beats(read('J J J'), read('9 9 9 4')));
+  assert.ok(beats(read('4 4 5 5 6 6'), read('3 3 4 4 5 5')));
 });
 
 test('playProblem explains, and enforces the one-card rule', () => {
@@ -140,6 +154,7 @@ test('playProblem explains, and enforces the one-card rule', () => {
   assert.match(playProblem(hand, h('3 5'), R16, null, false), /don’t make/);
   assert.match(playProblem(hand, h('5'), R16, read('9'), false), /Not high enough/);
   assert.match(playProblem(h('3 3 5 5'), h('3 3'), R16, read('4 5 6 7 8'), false), /straight of 5/);
+  assert.match(playProblem(h('3 9 9 9 J J'), h('9 9 9 3'), R16, read('5 5 5 4 4'), false), /three of a kind \+ a pair/);
 });
 
 test('plays: hints beat the table, cheapest first, bombs last', () => {
@@ -152,13 +167,27 @@ test('plays: hints beat the table, cheapest first, bombs last', () => {
   // Leading: the whole hand first if it is one play.
   const lead = plays(h('5 6 7 8 9'), R16, null, false);
   assert.equal(lead[0].cards.length, 5);
-  // Leading with three of a kind takes the cheapest extras.
+  // Beating three of a kind with a pair takes the cheapest pair; with one card, the cheapest card.
   const t = plays(h('4 9 9 9 Q K K'), R16, read('5 5 5 3 3'), false);
   assert.equal(t[0].play.type, 'trio');
-  assert.deepEqual(t[0].cards.map(rankOf), [1, 6, 6, 6, 9]);
+  assert.deepEqual(t[0].cards.map(rankOf), [6, 6, 6, 10, 10]);
+  assert.deepEqual(plays(h('4 9 9 9 Q K K'), R16, read('5 5 5 3'), false)[0].cards.map(rankOf), [1, 6, 6, 6]);
+  assert.deepEqual(plays(h('4 9 9 9 Q K K'), R16, read('5 5 5'), false)[0].cards.map(rankOf), [6, 6, 6]);
   // With one card left for the opponent, only the highest single counts.
   const one = plays(h('3 5 9'), R16, read('4'), true);
   assert.deepEqual(one.map((p) => rankOf(p.cards[0])), [6]);
+});
+
+test('must-beat is off unless the host turns it on', () => {
+  assert.equal(R16.must, false);
+  const strict = normalizeRules({ deck: '16', must: true });
+  for (const rules of [R16, strict]) {
+    const g = newGame(1, rules, 42, 'h');
+    assert.ok(play(g, 'h', [info(g).hands.h[0]]), 'lead the lowest card');
+    const d = info(g);
+    assert.ok(canBeat(d.hands.g, rules, d.table.play, false), 'the other player can beat it');
+    assert.equal(pass(g, 'g'), !rules.must, rules.must ? 'must beat' : 'may pass anyway');
+  }
 });
 
 test('a game: turns, passing, must-beat, winning and scoring', () => {

@@ -65,8 +65,7 @@ function replay(g) {
       turn = them;
     } else {
       if (playProblem(hands[turn], e.cards, g.rules, table ? table.play : null, hands[them].length === 1)) break;
-      const whole = e.cards.length === hands[turn].length;
-      const play = readPlay(e.cards, g.rules, whole, table ? table.play : null);
+      const play = readPlay(e.cards, g.rules, table ? table.play : null);
       if (!table) last = { h: null, g: null }; // a new trick
       hands[turn] = hands[turn].filter((c) => e.cards.indexOf(c) < 0);
       played[turn] += e.cards.length;
