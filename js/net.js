@@ -12,7 +12,7 @@ export const BROKERS = [
   { url: 'wss://broker.emqx.io:8084/mqtt' },
   { url: 'wss://broker.hivemq.com:8884/mqtt' },
 ];
-const PREFIX = 'eink-pao-de-kuai/v3';
+const PREFIX = 'eink-pao-de-kuai/v4';
 
 export function topics(code, role) {
   const h2g = PREFIX + '/' + code + '/h2g';

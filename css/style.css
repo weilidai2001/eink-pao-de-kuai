@@ -274,6 +274,50 @@ button.big {
   margin-top: 6px;
 }
 
+.seats {
+  margin: 8px 0 0;
+  padding-left: 30px;
+  font-size: 20px;
+  line-height: 1.5;
+}
+
+.seats .free {
+  color: #555;
+  font-style: italic;
+}
+
+.seats span {
+  font-size: 17px;
+}
+
+/* A plain-looking button inside a line of text. */
+button.link {
+  display: inline-block;
+  min-height: 40px;
+  padding: 2px 12px;
+  margin-left: 6px;
+  font-size: 17px;
+  vertical-align: middle;
+}
+
+.name-line {
+  font-size: 20px;
+  font-weight: 500;
+}
+
+#name-input {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 3px solid #000;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 24px;
+  background: #fff;
+  color: #000;
+}
+
 #lobby-rules,
 #modal-rules {
   display: grid;
@@ -340,60 +384,98 @@ button.big {
   margin-top: 8px;
 }
 
+/* The other players, one box each in turn order, then your own score. */
 #opp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 6px;
+  min-height: 58px;
+}
+
+.seat {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  column-gap: 12px;
-  min-height: 56px;
-}
-
-#opp-hand {
-  display: grid;
-  grid-template-columns: auto auto;
-  align-items: center;
-  column-gap: 10px;
-  white-space: nowrap;
-}
-
-/* A face-down card with the number still in the other hand. */
-.back {
-  display: block;
-  width: 44px;
-  height: 56px;
+  column-gap: 6px;
   border: 3px solid #000;
-  border-radius: 7px;
+  border-radius: 10px;
+  padding: 3px 6px 3px 4px;
+  min-width: 0;
+}
+
+/* Whose turn it is: the box turns black. */
+.seat.turn {
   background: #000;
   color: #fff;
-  font-size: 26px;
-  line-height: 50px;
+}
+
+.seat.me {
+  grid-template-columns: minmax(0, 1fr);
+  border-style: dashed;
+  text-align: center;
+  padding: 3px 10px;
+}
+
+/* A face-down card with the number still in that hand. */
+.back {
+  display: block;
+  width: 36px;
+  height: 46px;
+  border: 3px solid #000;
+  border-radius: 6px;
+  background: #000;
+  color: #fff;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 40px;
   text-align: center;
 }
 
-.opp-name {
-  font-size: 20px;
-  line-height: 1.15;
+.seat.turn .back {
+  border-color: #fff;
 }
 
-.opp-name .warn {
+.seat-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 6px;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.seat-text .nm {
+  font-size: 18px;
+  font-weight: 800;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.seat-text .pts {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.seat-text .did {
+  grid-column: 1 / 3;
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.seat .warn {
   display: inline-block;
-  margin-top: 3px;
-  padding: 1px 8px;
+  padding: 0 6px;
   background: #000;
   color: #fff;
-  border-radius: 6px;
+  border-radius: 5px;
 }
 
-#score {
-  justify-self: end;
-  text-align: right;
-  font-size: 17px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-#score b {
-  font-size: 20px;
+.seat.turn .warn {
+  background: #fff;
+  color: #000;
 }
 
 #counter {
@@ -628,6 +710,45 @@ button.big {
 }
 
 /* ---- game over ---------------------------------------------------------------------- */
+
+/* Game over: who pays what. */
+.results {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.results th {
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  padding: 0 4px 2px;
+  border-bottom: 2px solid #000;
+}
+
+.results td {
+  padding: 3px 4px;
+  vertical-align: top;
+}
+
+.results td:nth-child(3),
+.results td:nth-child(4),
+.results th:nth-child(3),
+.results th:nth-child(4) {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.results td:first-child {
+  font-weight: 800;
+}
+
+.results tr.me td {
+  background: #000;
+  color: #fff;
+}
 
 .over-line {
   font-size: 22px;

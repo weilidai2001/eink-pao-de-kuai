@@ -1,6 +1,6 @@
 // Fast start on a slow e-ink browser: serve the app shell from cache, refresh it in the background.
 // The game itself always needs the network (the two devices meet through a relay).
-const CACHE = 'eink-pao-de-kuai-v3';
+const CACHE = 'eink-pao-de-kuai-v4';
 const ASSETS = [
   './',
   './index.html',

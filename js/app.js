@@ -16,7 +16,6 @@ import {
   isJoker,
   isRed,
   normalizeRules,
-  other,
   plays,
   rankOf,
   noPlayReason,
@@ -27,16 +26,21 @@ import {
   suitOf,
 } from './rules.js';
 import {
-  BOMB_POINTS,
+  MAX_SEATS,
   canPass,
+  cleanName,
   dealSeed,
   inProgress,
   info,
+  lobbyGame,
   moveProblem,
   newGame,
-  oppOne,
+  nextOne,
+  nextSeat,
   pass,
   play,
+  seatName,
+  seatOf,
   tallyAfter,
   unseen,
 } from './match.js';
@@ -44,7 +48,7 @@ import { Session } from './session.js';
 import { Relay } from './net.js';
 
 const params = new URLSearchParams(location.search);
-// ?seat=b keeps a second copy of the game apart, so two tabs on one computer can play each other.
+// ?seat=b keeps another copy of the game apart, so several tabs on one computer can play each other.
 const KEY = 'eink-pao-de-kuai:v1' + (params.get('seat') ? ':' + params.get('seat').replace(/\W/g, '') : '');
 const TEXT = '︎'; // ask for the plain glyph, not a colour emoji, after a suit symbol
 
@@ -102,15 +106,15 @@ function load() {
   } catch (err) {
     d = null;
   }
-  if (d && (d.v === 1 || d.v === 2)) {
-    // Older versions dealt and read plays differently (no jokers, other triple rules), so their
-    // games can't be replayed now: keep the settings and rule choices, drop the room. v1 also
-    // hosted with must-beat on by default.
+  if (d && d.v >= 1 && d.v <= 3) {
+    // Older versions were for two players only (and v1/v2 also had other card rules), so their
+    // games can't be carried on: keep the settings and rule choices, drop the room.
     const old = d;
     const r = old.rules || {};
-    d = { v: 3, settings: old.settings, rules: { deck: r.deck, must: old.v === 2 && r.must === true } };
+    d = { v: 4, settings: old.settings, rules: old.v === 3 ? r : { deck: r.deck, must: old.v === 2 && r.must === true } };
   }
-  if (!d || d.v !== 3) d = { v: 3 };
+  if (!d || d.v !== 4) d = { v: 4 };
+  d.name = cleanName(d.name);
   d.settings = Object.assign({ counter: false, autoPass: false }, d.settings);
   d.rules = normalizeRules(d.rules);
   if (!d.room || !d.game) {
@@ -143,19 +147,36 @@ function game() {
   return session ? session.game : store.game;
 }
 
-function hostGame() {
+// This device's seat at the table, or -1 before the host has given it one.
+function mySeat() {
+  const g = game();
+  return g && store.room ? seatOf(g, store.room.id) : -1;
+}
+
+function nameOf(g, s, me) {
+  return s === me ? 'You' : seatName(g, s);
+}
+
+// 'Ann', 'Ann and Bo', 'Ann, Bo and Cy'
+function nameList(names) {
+  if (names.length < 2) return names.join('');
+  return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+}
+
+async function hostGame() {
+  if (!store.name && !(await askName('What’s your name?'))) return;
   const seed = Math.floor(Math.random() * 2147483647);
   const code = String(1000 + Math.floor(Math.random() * 9000));
-  store.room = { code, role: 'h', id: 'h' + randomId(), seed, peerId: null };
-  store.game = newGame(1, store.rules, dealSeed(seed, 1), null);
+  store.room = { code, role: 'h', id: 'h' + randomId(), seed };
+  store.game = lobbyGame(1, store.rules, [{ id: store.room.id, name: store.name }]);
   store.rev = 0;
   save();
   openRoom();
 }
 
 function joinGame(code) {
-  store.room = { code, role: 'g', id: 'g' + randomId(), seed: 0, peerId: null };
-  store.game = newGame(0, DEFAULT_RULES, 0, 'h'); // game 0: waiting to hear from the host
+  store.room = { code, role: 'g', id: 'g' + randomId(), seed: 0 };
+  store.game = lobbyGame(0, DEFAULT_RULES, []); // game 0: waiting to hear from the host
   store.rev = 0;
   save();
   openRoom();
@@ -170,6 +191,8 @@ function openRoom() {
   uiGid = store.game.gid;
   session = new Session({
     role: room.role,
+    id: room.id,
+    name: store.name,
     seed: room.seed,
     game: store.game,
     rev: store.rev,
@@ -230,44 +253,27 @@ function onNet(msg) {
   const room = store.room;
   if (msg.to && msg.to !== room.id) return;
   if (msg.t === 'full') {
-    if (room.role === 'g' && !room.peerId) {
+    if (room.role === 'g' && mySeat() < 0) {
       const code = room.code;
       leaveRoom(false);
       openModal({
-        title: 'Room is full',
-        body: '<p>Room ' + esc(code) + ' already has two players. Check the code on the host device.</p>',
+        title: 'No free seat',
+        body:
+          '<p>Room ' + esc(code) + ' already has ' + MAX_SEATS + ' players, or its game has started. To let you in, the ' +
+          'host can open <b>Menu → Players &amp; rules</b>. Then join again.</p>' +
+          '<p class="small">Or check the code on the host device.</p>',
         buttons: [{ label: 'OK', value: true, primary: true }],
       });
     }
     return;
   }
   if (msg.t === 'bye') {
-    if (msg.from === room.peerId) {
-      session.lastSeen = 0;
+    if (room.role === 'h') session.left(msg.from);
+    else {
+      session.host.lastSeen = 0;
       render();
     }
     return;
-  }
-  if (room.role === 'h') {
-    if (!room.peerId) {
-      room.peerId = msg.from;
-      save();
-    } else if (room.peerId !== msg.from) {
-      if (session.peerOnline()) {
-        relay.send({ t: 'full', to: msg.from });
-        return;
-      }
-      // Someone else took the empty seat: deal them a fresh game.
-      room.peerId = msg.from;
-      session.peerInst = null;
-      session.peerRev = -1;
-      const g = session.game;
-      if (inProgress(g)) session.update(() => newGame(g.gid + 1, g.rules, dealSeed(room.seed, g.gid + 1), null));
-      save();
-    }
-  } else if (room.peerId !== msg.from) {
-    room.peerId = msg.from;
-    save();
   }
   session.handle(msg);
 }
@@ -276,10 +282,9 @@ function onSessionChange(e) {
   if (!e || !e.presence) save();
   const g = session.game;
   if (g.gid !== uiGid) {
-    const fresh = uiGid !== null && uiGid !== 0 && role() === 'g';
     uiGid = g.gid;
     picked = [];
-    notice = fresh ? 'New cards are dealt.' : '';
+    notice = '';
   }
   render();
 }
@@ -334,15 +339,18 @@ function screenName() {
   if (helpOpen) return 'help';
   if (!store.room) return view;
   const g = game();
-  if (store.room.role === 'h' && !store.room.peerId) return 'lobby';
-  if (store.room.role === 'g' && g.gid === 0) return 'lobby';
-  return 'play';
+  return g.started && mySeat() >= 0 ? 'play' : 'lobby';
 }
 
 function connText() {
   if (!relay || relay.up() === 0) return 'offline, reconnecting';
-  if (!session.peerOnline()) return store.room.peerId ? 'other player away' : 'waiting';
-  return 'connected';
+  if (role() === 'g') return session.hostOnline() ? 'connected' : 'host away';
+  const g = game();
+  if (g.seats.length < 2) return 'waiting for players';
+  let away = 0;
+  for (let s = 1; s < g.seats.length; s++) if (!session.online(g.seats[s].id)) away++;
+  if (!away) return 'connected';
+  return away === 1 ? '1 player away' : away + ' players away';
 }
 
 function render() {
@@ -361,7 +369,8 @@ function render() {
   let on = false;
   let actions = [];
   frame();
-  if (name === 'join') renderJoin();
+  if (name === 'home') renderHome();
+  else if (name === 'join') renderJoin();
   else if (name === 'help') status = 'How to play';
   else if (name === 'lobby') status = renderLobby();
   else if (name === 'play') {
@@ -376,6 +385,16 @@ function render() {
   document.title = (on ? '● ' : '') + 'Pao De Kuai';
 }
 
+function nameLine() {
+  return store.name
+    ? 'You are <b>' + esc(store.name) + '</b> <button type="button" class="link" data-go="name">Change name</button>'
+    : '<button type="button" class="link" data-go="name">Type your name</button>';
+}
+
+function renderHome() {
+  setHTML($('#home-name'), nameLine());
+}
+
 function renderJoin() {
   let boxes = '';
   for (let k = 0; k < 4; k++) boxes += '<span class="digit">' + (joinCode[k] || '') + '</span>';
@@ -384,7 +403,8 @@ function renderJoin() {
   if (go) go.disabled = joinCode.length !== 4;
 }
 
-function rulesPicker(rules) {
+// n: players at the table, since four get smaller hands.
+function rulesPicker(rules, n) {
   let html = '';
   for (const key of ['deck', 'jokers', 'must']) {
     html += '<div class="seg">';
@@ -392,7 +412,7 @@ function rulesPicker(rules) {
       const onCls = rules[key] === choice[0] ? ' class="on"' : '';
       html +=
         '<button type="button"' + onCls + ' data-rule="' + key + '" data-val="' + String(choice[0]) + '">' +
-        esc(choice[1]) + '</button>';
+        esc(key === 'deck' ? handSize({ deck: choice[0] }, n) + ' cards each' : choice[1]) + '</button>';
     }
     html += '</div>';
   }
@@ -408,28 +428,54 @@ function ruleFromButton(btn, rules) {
   return normalizeRules(next);
 }
 
+function seatsHTML(g, me) {
+  const n = g.seats.length;
+  let html = '<h3>Players: ' + n + ' of ' + MAX_SEATS + '</h3><ol class="seats">';
+  for (let s = 0; s < n; s++) {
+    const tags = [];
+    if (s === me) tags.push('you');
+    if (s === 0) tags.push('host');
+    if (!session.online(g.seats[s].id)) tags.push('away');
+    html += '<li><b>' + esc(seatName(g, s)) + '</b>' + (tags.length ? ' <span>(' + tags.join(', ') + ')</span>' : '') + '</li>';
+  }
+  for (let s = n; s < MAX_SEATS; s++) html += '<li class="free">free seat</li>';
+  return html + '</ol>';
+}
+
 function renderLobby() {
   const room = store.room;
   const host = room.role === 'h';
+  const g = game();
+  const me = mySeat();
   $('#lobby-host').hidden = !host;
   $('#lobby-guest').hidden = host;
+  const seated = me >= 0;
+  $('#lobby-seats').hidden = !seated;
+  $('#lobby-rules-box').hidden = !seated;
+  $('#start-btn').hidden = !host;
+  if (seated) {
+    setHTML($('#lobby-seats'), seatsHTML(g, me) + '<p class="small">' + nameLine() + '</p>');
+    setHTML($('#lobby-rules'), host ? rulesPicker(g.rules, g.seats.length) : '<p>' + esc(rulesSummary(g.rules, g.seats.length)) + '</p>');
+  }
   if (host) {
     setText($('#lobby-url'), location.host + location.pathname.replace(/index\.html$/, ''));
     setText($('#lobby-code'), room.code);
-    setHTML($('#lobby-rules'), rulesPicker(game().rules));
-    return relay && relay.up() ? 'Waiting for the other player' : 'Opening room…';
+    const n = g.seats.length;
+    const btn = $('#start-btn');
+    btn.disabled = n < 2;
+    setText(btn, n < 2 ? 'Start (needs 2 or more players)' : 'Start the game: ' + n + ' players');
+    if (!relay || !relay.up()) return 'Opening room…';
+    return n < 2 ? 'Waiting for players' : 'Ready when you are';
   }
   setText($('#guest-code'), room.code);
   const slow = Date.now() - openedAt > 12000;
-  setText(
-    $('#guest-note'),
-    !relay || relay.up() === 0
-      ? 'Connecting to the relay…'
-      : slow
-        ? 'No host answering yet. Check that the other device shows room ' + room.code + '.'
-        : 'Looking for the host…',
-  );
-  return 'Joining room ' + room.code;
+  let note;
+  if (!relay || relay.up() === 0) note = 'Connecting to the relay…';
+  else if (seated) note = 'You’re in! Waiting for ' + seatName(g, 0) + ' to start the game.';
+  else if (slow) note = 'No host answering yet. Check that the other device shows room ' + room.code + '.';
+  else note = 'Looking for the host…';
+  setText($('#guest-note'), note);
+  return seated ? 'Waiting for the host' : 'Joining room ' + room.code;
 }
 
 function signed(n) {
@@ -439,36 +485,39 @@ function signed(n) {
 function renderPlay() {
   const g = game();
   const d = info(g);
-  const me = role();
-  const them = other(me);
+  const me = mySeat();
   const hand = d.hands[me];
+  const tr = g.tribute;
+  const nm = (s) => nameOf(g, s, me);
   picked = picked.filter((c) => hand.indexOf(c) >= 0);
   const myTurn = d.phase !== 'over' && d.turn === me;
   const table = d.table ? d.table.play : null;
-  const one = oppOne(d, me);
+  const one = nextOne(d, me);
   const touched = !navigator.userActivation || navigator.userActivation.hasBeenActive;
   if (myTurn && !wasMyTurn && navigator.vibrate && touched) navigator.vibrate(80);
   wasMyTurn = myTurn;
 
   layout(g);
-  renderOpp(g, d, me, them);
+  renderSeats(g, d, me);
   renderCounter(g, d, me);
-  renderZones(g, d, me, them);
+  renderZones(g, d, me);
   renderHand(hand);
 
   // What the picked cards add up to.
   let pick = '';
   let pickOk = false;
   if (d.phase === 'tribute') {
-    const paying = g.tribute === me;
+    const paying = tr.from === me;
+    const to = paying ? tr.to : tr.from;
     if (picked.length && myTurn) {
       const why = moveProblem(g, me, picked);
       pickOk = !why;
-      pick = why ? '✗ ' + why : '✓ Give them the ' + cardWord(picked[0]) + '.';
-    } else if (myTurn && paying) pick = 'You lost last game: pick a card to give them.';
-    else if (myTurn) pick = 'They gave you the ' + cardWord(d.gave[them]) + '. Pick a card to give back.';
-    else if (paying) pick = 'Waiting for them to give a card back.';
-    else pick = 'You won last game: they are picking a card for you.';
+      pick = why ? '✗ ' + why : '✓ Give ' + nm(to) + ' the ' + cardWord(picked[0]) + '.';
+    } else if (myTurn && paying) pick = 'You lost the most last game: pick a card to give ' + nm(tr.to) + '.';
+    else if (myTurn) pick = nm(tr.from) + ' gave you the ' + cardWord(d.gave[tr.from]) + '. Pick a card to give back.';
+    else if (paying) pick = 'Waiting for ' + nm(tr.to) + ' to give a card back.';
+    else if (tr.to === me) pick = 'You won last game: ' + nm(tr.from) + ' is picking a card for you.';
+    else pick = nm(tr.from) + ' lost the most last game, so ' + nm(tr.from) + ' and ' + nm(tr.to) + ' swap a card.';
   } else if (d.phase === 'play') {
     if (picked.length) {
       if (myTurn) {
@@ -481,12 +530,20 @@ function renderPlay() {
       }
     } else if (notice) pick = notice;
     else if (myTurn) {
-      if (!table) pick = one ? 'Lead anything. A single must be your highest card.' : 'Tap cards to lead with, or tap Hint.';
+      if (!table) pick = one ? 'Lead anything. ' + nm(nextSeat(d, me)) + ' has 1 card: a single must be your highest.' : 'Tap cards to lead with, or tap Hint.';
       else if (!canBeat(hand, g.rules, table, one)) pick = 'Nothing in your hand beats it. Tap Pass.';
       else pick = 'Beat it with ' + shapeWord(table) + ' (higher), or a bomb.' + (g.rules.must ? ' Must-beat rule: no passing.' : ' Or pass.');
-    } else if (!session.peerOnline()) pick = 'The other player is away. The game carries on when they are back.';
+    } else if (role() === 'g' && !session.hostOnline()) pick = 'The host is away. The game carries on when they are back.';
+    else if (!session.online(g.seats[d.turn].id)) pick = nm(d.turn) + ' is away. The game carries on when they are back.';
     else pick = 'You can pick cards while you wait.';
-  } else pick = notice;
+  } else {
+    const waiting = [];
+    const ready = [];
+    for (let s = 0; s < d.n; s++) if (s !== me) (g.again[s] ? ready : waiting).push(nm(s));
+    if (notice) pick = notice;
+    else if (g.again[me]) pick = 'Waiting for ' + nameList(waiting) + ' to tap Play again.';
+    else if (ready.length) pick = nameList(ready) + (ready.length === 1 ? ' wants' : ' want') + ' to play again.';
+  }
   setText($('#pick-line'), pick);
   toggle($('#pick-line'), 'bad', pick.charAt(0) === '✗');
 
@@ -495,7 +552,8 @@ function renderPlay() {
   let actions = [];
   if (d.phase === 'tribute') {
     on = myTurn;
-    status = !myTurn ? 'Their turn…' : g.tribute === me ? 'Give them a card' : 'Give a card back';
+    if (!myTurn) status = 'Waiting for ' + nm(d.turn) + '…';
+    else status = tr.from === me ? 'Give ' + nm(tr.to) + ' a card' : 'Give ' + nm(tr.from) + ' a card back';
     actions = [
       { act: 'hint', label: 'Hint', disabled: !myTurn },
       { act: 'clear', label: 'Clear', disabled: picked.length === 0 },
@@ -509,7 +567,7 @@ function renderPlay() {
     if (myTurn) {
       on = true;
       status = !table ? 'Your lead!' : stuck ? 'Can’t beat it: pass' : 'Your turn: beat it!';
-    } else status = 'Their turn…';
+    } else status = nm(d.turn) + '’s turn…';
     actions = [
       { act: 'hint', label: 'Hint', disabled: !myTurn || stuck },
       { act: 'clear', label: 'Clear', disabled: picked.length === 0 },
@@ -521,30 +579,47 @@ function renderPlay() {
     scheduleAutoPass(false);
     const r = d.result;
     on = r.winner === me;
-    if (g.resign) status = g.resign === me ? 'You gave up' : 'They gave up: you win!';
-    else status = r.winner === me ? 'You won! ' + signed(r.net[me]) : 'They won. ' + signed(r.net[me]);
+    const net = r.net[me] ? ' ' + signed(r.net[me]) : '';
+    if (r.quit && g.resign === me) status = 'You gave up.' + net;
+    else if (r.quit) status = nm(g.resign) + ' gave up.' + (r.winner === me ? ' You win!' : '') + net;
+    else status = r.winner === me ? 'You won!' + net : nm(r.winner) + ' won.' + net;
     actions = [
-      g.again
-        ? { act: 'again', label: 'Waiting for them…', disabled: true }
-        : { act: 'again', label: g.peer.again ? 'Deal again' : 'Play again', primary: true },
+      g.again[me]
+        ? { act: 'again', label: 'Waiting…', disabled: true }
+        : { act: 'again', label: 'Play again', primary: true },
     ];
-    if (me === 'h') actions.push({ act: 'rules', label: 'Change rules' });
+    if (role() === 'h') actions.push({ act: 'lobby', label: 'Players & rules' });
     actions.push({ act: 'leave', label: 'Leave' });
   }
   return { status, on, actions };
 }
 
-function renderOpp(g, d, me, them) {
-  const n = d.hands[them].length;
-  let html = '<span class="back">' + n + '</span><span class="opp-name">Them<br>';
-  if (d.phase === 'play' && n === 1) html += '<span class="warn">1 card left!</span>';
-  else html += n + (n === 1 ? ' card' : ' cards');
-  html += '</span>';
-  setHTML($('#opp-hand'), html);
+// One box per other player, in turn order from the one after you, then your own score.
+function renderSeats(g, d, me) {
   const t = d.phase === 'over' ? tallyAfter(g) : g.tally;
-  const score =
-    'Score after ' + t.n + (t.n === 1 ? ' game' : ' games') + '<br><b>You ' + signed(t[me]) + '</b> · Them ' + signed(t[them]);
-  setHTML($('#score'), score);
+  const r = d.result;
+  let html = '';
+  for (let k = 1; k < d.n; k++) {
+    const s = (me + k) % d.n;
+    const n = d.hands[s].length;
+    const turn = d.phase !== 'over' && d.turn === s;
+    const away = !session.online(g.seats[s].id);
+    let line = '';
+    if (r) line = s === r.winner ? 'won!' : signed(r.net[s]) + ' this game';
+    else if (d.phase === 'play' && n === 1) line = '<span class="warn">1 card left!</span>';
+    else if (away) line = 'away';
+    else if (turn) line = d.phase === 'tribute' ? 'picking a card…' : 'thinking…';
+    else if (d.phase === 'play' && d.last[s]) line = d.last[s].pass ? 'passed' : esc(describe(d.last[s].play));
+    html +=
+      '<div class="seat' + (turn ? ' turn' : '') + '"><span class="back">' + n + '</span><span class="seat-text">' +
+      '<span class="nm">' + esc(seatName(g, s)) + '</span><span class="pts">' + signed(t.pts[s]) + '</span>' +
+      '<span class="did">' + (line || '&nbsp;') + '</span></span></div>';
+  }
+  html += '<div class="seat me"><span class="seat-text"><span class="nm">You</span><span class="did">' + signed(t.pts[me]) + '</span></span></div>';
+  const el = $('#opp');
+  setHTML(el, html);
+  const cols = 'repeat(' + (d.n - 1) + ', minmax(0, 1fr)) auto';
+  if (el.style.gridTemplateColumns !== cols) el.style.gridTemplateColumns = cols;
 }
 
 function renderCounter(g, d, me) {
@@ -571,42 +646,54 @@ function zoneCards(cards, label) {
   return '<div class="who">' + esc(label) + '</div><div class="row"' + sizeStyle(w) + '>' + cards.map((c) => cardHTML(c)).join('') + '</div>';
 }
 
-function renderZones(g, d, me, them) {
-  const theirs = $('#their-zone');
+function emptyHTML(text) {
+  return '<div class="empty">' + esc(text) + '</div>';
+}
+
+// The top zone shows the latest play by someone else in this round (the cards to beat, when it
+// is your turn); the bottom one what you did last.
+function renderZones(g, d, me) {
+  const top = $('#their-zone');
   const mine = $('#my-zone');
+  const nm = (s) => nameOf(g, s, me);
+  const tr = g.tribute;
   let a = '';
   let b = '';
+  let lastOther = null;
   if (d.phase === 'over') {
-    const r = d.result;
-    const left = d.hands[them];
-    if (r.winner === me) {
-      a = left.length
-        ? zoneCards(left, 'They still had ' + left.length + (left.length === 1 ? ' card' : ' cards') + ':')
-        : '<div class="empty">They had no cards left.</div>';
-    } else if (d.last[them] && d.last[them].cards) a = zoneCards(d.last[them].cards, 'They went out with: ' + describe(d.last[them].play));
-    else a = '<div class="empty">They won.</div>';
-    b = '<div class="over-line">' + esc(overLine(g, d, me)) + '</div><div class="over-sub">' + esc(overSub(d, me)) + '</div>';
-  } else if (g.tribute && (d.phase === 'tribute' || g.log.length === 2)) {
+    a = resultsHTML(g, d, me);
+    b = outHTML(g, d, me);
+  } else if (tr && (d.phase === 'tribute' || g.log.length === 2) && (me === tr.from || me === tr.to)) {
     // The tribute, shown until the first play.
-    const payer = g.tribute;
-    a = giftHTML(d.gave[them], them === payer ? 'They gave you:' : 'They gave back:',
-      them === payer ? 'They lost last game, so they give you a card.' : 'They won last game: they give you a card back.');
-    b = giftHTML(d.gave[me], me === payer ? 'You gave:' : 'You gave back:',
-      me === payer ? 'You lost last game, so you give them a card.' : 'You won last game: you give a card back.');
+    const paying = me === tr.from;
+    const them = paying ? tr.to : tr.from;
+    a = giftHTML(d.gave[them], nm(them) + (paying ? ' gave back:' : ' gave you:'),
+      paying ? nm(them) + ' won last game and gives you a card back.' : nm(them) + ' lost the most last game, so they give you a card.');
+    b = giftHTML(d.gave[me], paying ? 'You gave ' + nm(them) + ':' : 'You gave back:',
+      paying ? 'You lost the most last game: give ' + nm(them) + ' a card.' : 'You won last game: give ' + nm(them) + ' a card back.');
+  } else if (d.phase === 'tribute') {
+    a = emptyHTML(nm(tr.from) + ' gives ' + nm(tr.to) + ' a card and gets one back.');
+    b = emptyHTML('Then ' + nm(tr.from) + ' leads.');
   } else {
-    a = zoneHTML(d.last[them], 'Them', d.turn === me ? 'Waiting for their cards.' : 'Their cards will show here.');
-    b = zoneHTML(d.last[me], 'You', d.turn === me && !d.table ? 'Your lead: play any cards.' : 'Your cards will show here.');
+    for (let i = d.round.length - 1; i >= 0 && !lastOther; i--) if (d.round[i].by !== me) lastOther = d.round[i];
+    if (lastOther) {
+      let label = nm(lastOther.by) + ': ' + describe(lastOther.play);
+      if (lastOther !== d.round[d.round.length - 1]) label += ' (you beat it)';
+      else if (!d.table) label += ' (nobody beat it)';
+      a = zoneCards(lastOther.cards, label);
+    } else if (d.turn === me) a = emptyHTML(d.round.length ? 'Nobody beat you. Your lead!' : 'Your lead: play any cards.');
+    else a = emptyHTML('Waiting for ' + nm(d.turn) + '.');
+    b = zoneHTML(d.last[me], 'You', 'Your cards will show here.');
   }
-  setHTML(theirs, a);
+  setHTML(top, a);
   setHTML(mine, b);
-  const toBeat = d.phase === 'play' && d.table;
-  toggle(theirs, 'beat', toBeat && d.table.by === them && d.turn === me);
-  toggle(theirs, 'quiet', d.phase === 'play' && !d.last[them]);
+  toggle(top, 'beat', d.phase === 'play' && Boolean(d.table) && d.table === lastOther && d.turn === me);
+  toggle(top, 'quiet', d.phase === 'play' && !lastOther);
   toggle(mine, 'quiet', d.phase === 'play' && !d.last[me]);
 }
 
 function giftHTML(c, label, empty) {
-  return c === null ? '<div class="empty">' + esc(empty) + '</div>' : zoneCards([c], label);
+  return c === null ? emptyHTML(empty) : zoneCards([c], label);
 }
 
 // 'Queen of hearts', 'big joker': for sentences.
@@ -615,29 +702,46 @@ function cardWord(c) {
 }
 
 function zoneHTML(last, who, empty) {
-  if (!last) return '<div class="empty">' + esc(empty) + '</div>';
+  if (!last) return emptyHTML(empty);
   if (last.pass) return '<div class="who">' + esc(who) + '</div><div class="pass">PASS</div>';
   return zoneCards(last.cards, who + ': ' + describe(last.play));
 }
 
-function overLine(g, d, me) {
+// Game over: what each player pays, winner first.
+function resultsHTML(g, d, me) {
   const r = d.result;
-  if (g.resign) return g.resign === me ? 'You gave up this game.' : 'They gave up: you win!';
-  return r.winner === me ? 'You went out first!' : 'They went out first.';
+  const t = tallyAfter(g);
+  let rows = '';
+  for (let k = 0; k < d.n; k++) {
+    const s = (r.winner + k) % d.n;
+    let note;
+    if (s === r.winner) note = r.quit ? 'fewest cards' : 'out first';
+    else {
+      const left = r.left[s];
+      note = left + (left === 1 ? ' card' : ' cards');
+      if (r.quit && s !== g.resign) note += ', pays nothing';
+      else if (left === 1) note += ': free';
+      else if (r.spring[s]) note += ', never played: ×2';
+    }
+    if (r.bomb[s]) note += (r.bomb[s] > (d.n - 1) * 10 ? ', bombs ' : ', bomb ') + '+' + r.bomb[s];
+    rows +=
+      '<tr' + (s === me ? ' class="me"' : '') + '><td>' + esc(nameOf(g, s, me)) + '</td><td>' + esc(note) + '</td><td>' +
+      signed(r.net[s]) + '</td><td>' + signed(t.pts[s]) + '</td></tr>';
+  }
+  return '<table class="results"><tr><th>Player</th><th>Cards left</th><th>Game</th><th>Total</th></tr>' + rows + '</table>';
 }
 
-function overSub(d, me) {
+function outHTML(g, d, me) {
   const r = d.result;
-  const parts = [];
-  if (r.left === 1) parts.push('1 card left pays nothing');
-  else if (r.points) parts.push(r.left + ' cards left' + (r.spring ? ', never played: double' : '') + ' = ' + r.points);
-  if (r.bomb.h || r.bomb.g) {
-    const mineB = r.bomb[me] / BOMB_POINTS;
-    const theirB = r.bomb[other(me)] / BOMB_POINTS;
-    if (mineB) parts.push('your ' + (mineB === 1 ? 'bomb' : mineB + ' bombs') + ' +' + r.bomb[me]);
-    if (theirB) parts.push('their ' + (theirB === 1 ? 'bomb' : theirB + ' bombs') + ' +' + r.bomb[other(me)]);
+  const who = nameOf(g, r.winner, me);
+  if (r.quit) {
+    const quitter = g.resign === me ? 'You' : seatName(g, g.resign);
+    return '<div class="over-line">' + esc(quitter + ' gave up.') + '</div><div class="over-sub">' +
+      esc(who + ' had the fewest cards, so ' + (r.winner === me ? 'you win.' : 'they win.')) + '</div>';
   }
-  return (parts.length ? parts.join(' · ') + ' → ' : '') + 'this game: you ' + signed(r.net[me]);
+  const last = d.last[r.winner];
+  if (last && last.cards) return zoneCards(last.cards, who + ' went out with: ' + describe(last.play));
+  return '<div class="over-line">' + esc(who + ' went out first!') + '</div>';
 }
 
 function renderHand(hand) {
@@ -690,11 +794,12 @@ function layout(g) {
   const acts = 70;
   const availW = Math.min(W, 1500) - 2 * 8 - 8;
   const availH = H - bar - acts - 2 * 8 - 2 * 8;
-  const counter = store.settings.counter && info(g).phase !== 'over' ? 58 : 0;
-  const fixed = 58 + counter + 52 + 8 * (counter ? 5 : 4); // opponent, pick line, margins
+  const over = info(g).phase === 'over';
+  const counter = store.settings.counter && !over ? 58 : 0;
+  const fixed = 64 + counter + 52 + 8 * (counter ? 5 : 4); // players, pick line, margins
   const zoneChrome = 6 + 12 + 24; // borders, padding, label
   const zonesN = landscape ? 1 : 2;
-  const n = handSize(g.rules) + (g.tribute ? 1 : 0); // the winner holds one more during the tribute
+  const n = handSize(g.rules, g.seats.length) + (g.tribute ? 1 : 0); // the winner holds one more during the tribute
   let best = 0;
   let bestCols = n;
   for (let rows = 1; rows <= 4; rows++) {
@@ -717,9 +822,13 @@ function layout(g) {
   const zoneH = Math.round(tw * 1.4) + zoneChrome;
   sizes = { cw, tw, cols: bestCols, zoneH, zoneW: landscape ? (availW - 8) / 2 : availW };
   toggle($('#zones'), 'side', landscape);
+  // At the end of a game the results table may need more room than a row of cards.
+  const height = over ? '' : zoneH + 'px';
+  const minHeight = over ? zoneH + 'px' : '';
   ['#their-zone', '#my-zone'].forEach((id) => {
     const el = $(id);
-    if (el.style.height !== zoneH + 'px') el.style.height = zoneH + 'px';
+    if (el.style.height !== height) el.style.height = height;
+    if (el.style.minHeight !== minHeight) el.style.minHeight = minHeight;
   });
 }
 
@@ -738,7 +847,7 @@ function tapCard(c) {
 
 function doPlay() {
   if (!session || !picked.length) return;
-  const me = role();
+  const me = mySeat();
   const cards = picked.slice();
   const ok = session.update((g) => (play(g, me, cards) ? undefined : false));
   if (ok) {
@@ -750,7 +859,7 @@ function doPlay() {
 
 function doPass() {
   if (!session) return;
-  const me = role();
+  const me = mySeat();
   const ok = session.update((g) => (pass(g, me) ? undefined : false));
   if (ok) {
     picked = [];
@@ -768,13 +877,13 @@ function doHint() {
   if (!session) return;
   const g = session.game;
   const d = info(g);
-  const me = role();
-  if (d.phase === 'over' || d.turn !== me) return;
+  const me = mySeat();
+  if (d.phase === 'over' || d.phase === 'lobby' || d.turn !== me) return;
   // Tribute: suggest the lowest cards first, one at a time.
   const options =
     d.phase === 'tribute'
       ? d.hands[me].slice().sort((a, b) => a - b).map((c) => ({ cards: [c] }))
-      : plays(d.hands[me], g.rules, d.table ? d.table.play : null, oppOne(d, me));
+      : plays(d.hands[me], g.rules, d.table ? d.table.play : null, nextOne(d, me));
   if (!options.length) {
     notice = 'Nothing in your hand beats it. Tap Pass.';
     picked = [];
@@ -804,14 +913,18 @@ function scheduleAutoPass(want) {
     if (!session) return;
     const g = session.game;
     const d = info(g);
-    const me = role();
-    if (d.turn === me && d.table && canPass(g, d, me) && !canBeat(d.hands[me], g.rules, d.table.play, oppOne(d, me))) doPass();
+    const me = mySeat();
+    if (d.turn === me && d.table && canPass(g, d, me) && !canBeat(d.hands[me], g.rules, d.table.play, nextOne(d, me))) doPass();
   }, 1500);
 }
 
 function onKey(event) {
   if (!$('#modal').hidden) {
     if (event.key === 'Escape') closeModal(null);
+    else if (event.key === 'Enter' && event.target && event.target.id === 'name-input') {
+      event.preventDefault();
+      closeModal(true);
+    }
     return;
   }
   const name = screenName();
@@ -844,7 +957,6 @@ function actionDisabled(act) {
 
 function onAction(act) {
   if (!session) return;
-  const g = session.game;
   if (act === 'play') doPlay();
   else if (act === 'pass') doPass();
   else if (act === 'hint') doHint();
@@ -853,38 +965,42 @@ function onAction(act) {
     notice = '';
     render();
   } else if (act === 'again') {
-    if (g.again) return;
-    session.update((gg) => {
-      gg.again = true;
+    const me = mySeat();
+    session.update((g) => {
+      if (me < 0 || g.again[me] || info(g).phase !== 'over') return false;
+      g.again[me] = true;
+      return undefined;
     });
-  } else if (act === 'rules') changeRules();
+  } else if (act === 'lobby') backToLobby();
   else if (act === 'leave') confirmLeave();
 }
 
-async function changeRules() {
-  let rules = Object.assign({}, session.game.rules);
-  const pick = await openModal({
-    title: 'New game',
+// Host: deal the first game for everyone in the lobby.
+function startGame() {
+  if (!session || role() !== 'h') return;
+  const seed = store.room.seed;
+  session.update((g) => {
+    if (g.started || g.seats.length < 2) return false;
+    return newGame(g.gid + 1, g.rules, dealSeed(seed, g.gid + 1), g.seats, null);
+  });
+}
+
+// Host: back to the lobby, where players can join or leave and the rules can change.
+async function backToLobby() {
+  const g = session.game;
+  const ok = await openModal({
+    title: 'Players & rules',
     body:
-      '<div id="modal-rules">' + rulesPicker(rules) + '</div>' +
-      (info(session.game).phase === 'over' ? '' : '<p class="small">This ends the current game for both players.</p>') +
+      '<p>Go back to the lobby, where players can join or leave and you can change the rules.</p>' +
+      (inProgress(g) ? '<p>This ends the current game for everyone.</p>' : '') +
       '<p class="small">Scores start again from zero.</p>',
     buttons: [
-      { label: 'Cancel', value: null },
-      { label: 'Deal new game', value: 'go', primary: true },
+      { label: 'Cancel', value: false },
+      { label: 'Go to the lobby', value: true, primary: true },
     ],
-    onClick: (btn) => {
-      if (!btn.dataset.rule) return false;
-      rules = ruleFromButton(btn, rules);
-      setHTML($('#modal-rules'), rulesPicker(rules));
-      return true;
-    },
   });
-  if (pick !== 'go' || !session) return;
-  store.rules = rules;
-  const g = session.game;
-  const seed = store.room.seed;
-  session.update(() => newGame(g.gid + 1, rules, dealSeed(seed, g.gid + 1), null));
+  if (!ok || !session || role() !== 'h') return;
+  session.update((gg) => lobbyGame(gg.gid + 1, gg.rules, gg.seats));
 }
 
 async function confirmLeave() {
@@ -892,7 +1008,9 @@ async function confirmLeave() {
   const busy = g && inProgress(g);
   const ok = await openModal({
     title: 'Leave room ' + store.room.code + '?',
-    body: busy ? '<p>The game is not finished. Leaving ends it.</p>' : '<p>You can host or join another game after.</p>',
+    body: busy
+      ? '<p>The game is not finished. ' + (role() === 'h' ? 'Nobody can carry on without the host.' : 'The others can’t carry on without you.') + '</p>'
+      : '<p>You can host or join another game after.</p>',
     buttons: [
       { label: 'Stay', value: false },
       { label: 'Leave', value: true, primary: true },
@@ -904,29 +1022,62 @@ async function confirmLeave() {
 async function resign() {
   const ok = await openModal({
     title: 'Give up this game?',
-    body: '<p>The other player wins this game. You pay for the cards in your hand.</p>',
+    body: '<p>Whoever has the fewest cards wins this game. You pay them for the cards in your hand.</p>',
     buttons: [
       { label: 'Keep playing', value: false },
       { label: 'Give up', value: true, primary: true },
     ],
   });
   if (ok && session) {
-    const me = role();
+    const me = mySeat();
     session.update((g) => {
-      if (g.resign || info(g).phase === 'over') return false;
+      if (me < 0 || g.resign !== null || info(g).phase === 'over' || !g.started) return false;
       g.resign = me;
       return undefined;
     });
   }
 }
 
+// Ask for this device's player name; it is kept for next time. Resolves true unless cancelled.
+async function askName(title) {
+  const pending = openModal({
+    title: title || 'Your name',
+    body:
+      '<p>The other players see it next to your cards and score.</p>' +
+      '<input id="name-input" type="text" maxlength="12" autocomplete="off" autocapitalize="words" spellcheck="false" value="' +
+      esc(store.name) + '">',
+    buttons: [
+      { label: 'Cancel', value: false },
+      { label: 'OK', value: true, primary: true },
+    ],
+  });
+  const input = $('#name-input');
+  setTimeout(() => {
+    try {
+      input.focus();
+      input.select();
+    } catch (err) {
+      // no keyboard focus here: they can still tap the field
+    }
+  }, 60);
+  const ok = await pending;
+  if (!ok) return false;
+  store.name = cleanName(input.value);
+  save();
+  if (session) session.setName(store.name);
+  render();
+  return true;
+}
+
 async function openMenu() {
   if (!session) return;
   const d = info(session.game);
   const host = role() === 'h';
+  const playing = screenName() === 'play';
   const items = [['help', 'How to play']];
-  if (host && screenName() === 'play') items.push(['rules', 'New game / rules']);
-  if (d.phase !== 'over' && screenName() === 'play') items.push(['resign', 'Give up this game']);
+  if (host && playing) items.push(['lobby', 'Players & rules']);
+  if (playing && d.phase !== 'over') items.push(['resign', 'Give up this game']);
+  items.push(['name', 'Your name: ' + (store.name || 'none')]);
   items.push(['counter', 'Card counter: ' + (store.settings.counter ? 'on' : 'off')]);
   items.push(['auto', 'Pass for me when I can’t beat: ' + (store.settings.autoPass ? 'on' : 'off')]);
   items.push(['flash', 'Clear ghosting']);
@@ -935,13 +1086,14 @@ async function openMenu() {
     '<div class="menu-list">' +
     items.map((it) => '<button type="button" data-value="' + it[0] + '">' + esc(it[1]) + '</button>').join('') +
     '</div>' +
-    '<p class="small">' + esc(rulesSummary(session.game.rules)) + '</p>';
+    '<p class="small">' + esc(rulesSummary(session.game.rules, session.game.seats.length)) + '</p>';
   const pick = await openModal({ title: 'Menu', body, buttons: [{ label: 'Close', value: null }] });
   if (pick === 'help') {
     helpOpen = true;
     render();
-  } else if (pick === 'rules') changeRules();
+  } else if (pick === 'lobby') backToLobby();
   else if (pick === 'resign') resign();
+  else if (pick === 'name') askName();
   else if (pick === 'counter' || pick === 'auto') {
     if (pick === 'counter') store.settings.counter = !store.settings.counter;
     else store.settings.autoPass = !store.settings.autoPass;
@@ -1067,6 +1219,8 @@ function onGo(go) {
     helpOpen = false;
     render();
   } else if (go === 'leave') leaveRoom();
+  else if (go === 'name') askName();
+  else if (go === 'start') startGame();
 }
 
 function init() {
@@ -1085,7 +1239,12 @@ function init() {
     else if (t.dataset.rule && session && role() === 'h' && screenName() === 'lobby') {
       const rules = normalizeRules(ruleFromButton(t, session.game.rules));
       store.rules = rules;
-      session.update((g) => newGame(g.gid, rules, g.seed, null));
+      save();
+      session.update((g) => {
+        if (g.started) return false;
+        g.rules = rules;
+        return undefined;
+      });
     } else if (t.id === 'menu-btn') openMenu();
   });
   $('#modal').addEventListener('click', onModalClick);
@@ -1121,7 +1280,7 @@ function init() {
   else render();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    // When a new version takes over, reload once so both players run the same rules. The game is
+    // When a new version takes over, reload once so every player runs the same rules. The game is
     // saved, so a reload mid-game is safe. No reload on the very first visit (no old version).
     if (navigator.serviceWorker.controller) {
       let reloading = false;

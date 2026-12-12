@@ -27,9 +27,13 @@ triple as its one extra card. On a black-and-white screen the jokers can't rely 
 cards print the big joker in colour), so the big joker has a solid star and the word BIG, the small
 joker an outline star and the word small. The host can take them out.
 
-## Two players
+## Two, three or four players
 
-The game is usually played by three. For two, the 48 cards are dealt 16 each and the other 16 are
+The game is usually played by three, 16 cards each from the 48-card deck. We deal 16 each for three
+too, and 12 each for four (11 from the 15-card deck), a house choice so four hands still fit one
+deck; the cards left over stay face down.
+
+For two, the 48 cards are dealt 16 each and the other 16 are
 set aside unseen for the whole game ([gameabc 关牌](https://www.gameabc.com/news/201906/5445.html),
 [tcy365](https://m.tcy365.com/news/d22884.html)). That keeps the game uncertain: you never know
 which cards the other player holds. 多乐跑得快 offers a two-player "单挑" room
@@ -71,26 +75,33 @@ triples only. A bomb beats anything but a bigger bomb.
   ([joypip](https://joypip.com/zh-cn/game/paodekuai/), [sohu](https://www.sohu.com/a/393374165_120099902)).
   Here a triple may always go alone or with one card, so there is no special last-cards rule: an
   answer always has the same extras as the play it beats.
-- **After a pass** the player who played last leads anything. With two players, one pass ends the
-  round.
+- **After a pass** the turn moves on. When everyone else has passed, the player who played last
+  leads anything. With two players, one pass ends the round.
+- **One card left.** The rule looks at the next player: when they hold one card, a single you play
+  must be your highest.
 
 ## Scoring
 
 - The loser pays one point per card left ([91sui](https://www.91sui.com/Home/GameDetail?id=2)).
+  With three or four players every loser pays the winner for their own cards.
 - Double if they never played a card (被关, [hi8](https://hi8.com/g/paodekuai)).
 - Nothing if they were down to one card
   ([80166](https://www.80166.com/guide/rule/pdk.html), [sdcb](https://github.com/sdcb/pao-de-kuai)).
 - Bombs: sources range from no score (most apps) to 10 each, sometimes only if not beaten. We give
-  10 for a bomb that isn't answered by a bigger one ([91sui](https://www.91sui.com/Home/GameDetail?id=2)).
+  10 for a bomb that isn't answered by a bigger one ([91sui](https://www.91sui.com/Home/GameDetail?id=2)),
+  from every other player.
+- Giving up (house rule): the player with the fewest cards wins, and only the one who gave up pays.
 
 
 ## Tribute (进贡, house rule)
 
 Not part of Run Fast; borrowed from Guandan (掼蛋) at the players' request. Before every game after
-the first, the loser of the last game picks any card to give the winner, the winner gives any card
+the first, the biggest loser of the last game (most cards left; on a tie, the first after the
+winner; whoever gave up, if anyone did) picks any card to give the winner, the winner gives any card
 back (还贡), and the loser leads. If the loser was dealt both jokers there is no tribute (抗贡) and
-the winner leads. In the app the two gifts are the first two entries of the game log, one card each,
-so they replay and sync like any other turn. A new deal from **Change rules** starts without one.
+the winner leads. The other players sit it out. In the app the two gifts are the first two entries
+of the game log, one card each, so they replay and sync like any other turn. A game started from the
+lobby has none.
 ## What existing games do, and what we copied
 
 | Pattern | Where | Here |

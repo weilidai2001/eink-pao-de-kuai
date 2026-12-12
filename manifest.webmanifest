@@ -1,7 +1,7 @@
 {
   "name": "Pao De Kuai",
   "short_name": "Pao De Kuai",
-  "description": "Two-player Pao De Kuai (Run Fast, 跑得快) over the internet for black-and-white e-ink tablets and laptops.",
+  "description": "Pao De Kuai (Run Fast, 跑得快) for 2 to 4 players over the internet for black-and-white e-ink tablets and laptops.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

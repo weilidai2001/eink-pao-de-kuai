@@ -13,6 +13,7 @@ import {
   deckFor,
   describe,
   firstLeader,
+  handSize,
   noPlayReason,
   normalizeRules,
   playProblem,
@@ -21,7 +22,22 @@ import {
   readPlay,
   readings,
 } from '../js/rules.js';
-import { canPass, info, newGame, pass, play, scoreOf, tallyAfter } from '../js/match.js';
+import {
+  admit,
+  biggestLoser,
+  canPass,
+  dropSeats,
+  hostMerge,
+  info,
+  lobbyGame,
+  newGame,
+  nextOne,
+  nextSeat,
+  pass,
+  play,
+  scoreOf,
+  tallyAfter,
+} from '../js/match.js';
 
 const R16 = normalizeRules({ deck: '16' });
 const R15 = normalizeRules({ deck: '15' });
@@ -64,26 +80,31 @@ test('decks: 48 cards for 16 each, 45 for 15 each, one 2 in both, plus two joker
   assert.equal(d15.filter((c) => rankOf(c) === K).length, 3);
 });
 
-test('deal: same seed, same hands; no card twice; a face-down third hand', () => {
+test('deal: same seed, same hands; no card twice; the rest face down', () => {
   for (const rules of [R16, R15, R16N, R15N]) {
-    const a = deal(rules, 1234);
-    const b = deal(rules, 1234);
-    assert.deepEqual(a, b);
-    const per = rules.deck === '16' ? 16 : 15;
-    const size = deckFor(rules).length;
-    assert.equal(a.h.length, per);
-    assert.equal(a.g.length, per);
-    assert.equal(a.rest.length, size - 2 * per);
-    assert.equal(new Set(a.h.concat(a.g, a.rest)).size, size);
-    assert.notDeepEqual(deal(rules, 1235).h, a.h);
+    for (const n of [2, 3, 4]) {
+      const a = deal(rules, 1234, n);
+      assert.deepEqual(a, deal(rules, 1234, n));
+      const full = rules.deck === '16' ? 16 : 15;
+      const per = n === 4 ? full - 4 : full;
+      assert.equal(handSize(rules, n), per);
+      const size = deckFor(rules).length;
+      assert.equal(a.hands.length, n);
+      a.hands.forEach((hand) => assert.equal(hand.length, per));
+      assert.equal(a.rest.length, size - n * per);
+      assert.equal(new Set([].concat.apply(a.rest, a.hands)).size, size);
+      assert.notDeepEqual(deal(rules, 1235, n).hands[0], a.hands[0]);
+    }
   }
+  assert.deepEqual(deal(R16, 99), deal(R16, 99, 2), 'two players by default');
   // ♠3 leads; if nobody was dealt it, ♠4, and so on.
-  for (let seed = 1; seed < 40; seed++) {
-    const d = deal(R16, seed);
-    const first = firstLeader(d);
-    const spades = (hand) => hand.filter((c) => c % 4 === 0);
-    const low = Math.min.apply(null, spades(d.h).concat(spades(d.g)));
-    assert.ok(d[first].indexOf(low) >= 0, 'seed ' + seed);
+  for (const n of [2, 3, 4]) {
+    for (let seed = 1; seed < 40; seed++) {
+      const d = deal(R16, seed, n);
+      const first = firstLeader(d);
+      const spades = [].concat.apply([], d.hands).filter((c) => c % 4 === 0 && c < 52);
+      assert.ok(d.hands[first].indexOf(Math.min.apply(null, spades)) >= 0, 'seed ' + seed);
+    }
   }
 });
 
@@ -210,118 +231,190 @@ test('plays: hints beat the table, cheapest first, bombs last', () => {
   assert.deepEqual(one.map((p) => rankOf(p.cards[0])), [6]);
 });
 
+const seats = (n) => ['h', 'b', 'c', 'd'].slice(0, n).map((id) => ({ id, name: '' }));
+
+// Play a game out with the cheapest hint, passing whenever allowed.
+function playOut(g) {
+  for (let guard = 0; guard < 400 && info(g).phase !== 'over'; guard++) {
+    const d = info(g);
+    const me = d.turn;
+    if (d.phase === 'tribute') {
+      assert.ok(play(g, me, [d.hands[me][0]]));
+      continue;
+    }
+    const opts = plays(d.hands[me], g.rules, d.table ? d.table.play : null, nextOne(d, me));
+    if (d.table && (!opts.length || canPass(g, d, me))) assert.ok(pass(g, me));
+    else assert.ok(play(g, me, opts[0].cards));
+  }
+  return info(g);
+}
+
 test('must-beat is off unless the host turns it on', () => {
   assert.equal(R16.must, false);
   const strict = normalizeRules({ deck: '16', must: true });
   for (const rules of [R16, strict]) {
-    const g = newGame(1, rules, 42, 'h');
-    assert.ok(play(g, 'h', [info(g).hands.h[0]]), 'lead the lowest card');
+    const g = newGame(1, rules, 42, seats(2), 0);
+    assert.ok(play(g, 0, [info(g).hands[0][0]]), 'lead the lowest card');
     const d = info(g);
-    assert.ok(canBeat(d.hands.g, rules, d.table.play, false), 'the other player can beat it');
-    assert.equal(pass(g, 'g'), !rules.must, rules.must ? 'must beat' : 'may pass anyway');
+    assert.ok(canBeat(d.hands[1], rules, d.table.play, false), 'the other player can beat it');
+    assert.equal(pass(g, 1), !rules.must, rules.must ? 'must beat' : 'may pass anyway');
   }
 });
 
-test('tribute: the loser gives a card of their choice, gets one back, and leads', () => {
-  let seed = 1;
-  while (deal(R16, seed).g.indexOf(SMALL_JOKER) >= 0 && deal(R16, seed).g.indexOf(BIG_JOKER) >= 0) seed++;
-  const g = newGame(2, R16, seed, 'h', null, 'g');
-  assert.equal(g.tribute, 'g');
-  assert.equal(g.first, 'g', 'the loser leads');
-  let d = info(g);
-  assert.equal(d.phase, 'tribute');
-  assert.equal(d.turn, 'g');
-  assert.ok(!pass(g, 'g'), 'no passing the tribute');
-  assert.ok(!play(g, 'h', [d.hands.h[0]]), 'the winner waits for the tribute');
-  assert.ok(!play(g, 'g', d.hands.g.slice(0, 2)), 'one card only');
-  const gift = d.hands.g[3];
-  assert.ok(play(g, 'g', [gift]));
-  d = info(g);
-  assert.equal(d.phase, 'tribute');
-  assert.equal(d.turn, 'h');
-  assert.equal(d.hands.h.length, 17);
-  assert.ok(d.hands.h.indexOf(gift) >= 0);
-  assert.equal(d.gave.g, gift);
-  const back = d.hands.h[0];
-  assert.ok(play(g, 'h', [back]));
-  d = info(g);
-  assert.equal(d.phase, 'play');
-  assert.equal(d.turn, 'g');
-  assert.equal(d.table, null);
-  assert.equal(d.hands.h.length, 16);
-  assert.equal(d.hands.g.length, 16);
-  assert.ok(d.hands.g.indexOf(back) >= 0);
-  assert.equal(d.played.g, 0, 'a tribute card is not a play (for the never-played double)');
-});
+for (const n of [2, 3, 4]) {
+  test(`tribute with ${n} players: the loser gives a card of their choice, gets one back, and leads`, () => {
+    const from = n - 1;
+    const to = n === 2 ? 0 : 1;
+    let seed = 1;
+    const both = (s) => {
+      const hand = deal(R16, s, n).hands[from];
+      return hand.indexOf(SMALL_JOKER) >= 0 && hand.indexOf(BIG_JOKER) >= 0;
+    };
+    while (both(seed)) seed++;
+    const g = newGame(2, R16, seed, seats(n), to, null, { from, to });
+    assert.deepEqual(g.tribute, { from, to });
+    assert.equal(g.first, from, 'the loser leads');
+    let d = info(g);
+    const per = handSize(R16, n);
+    assert.equal(d.phase, 'tribute');
+    assert.equal(d.turn, from);
+    assert.ok(!pass(g, from), 'no passing the tribute');
+    assert.ok(!play(g, to, [d.hands[to][0]]), 'the winner waits for the tribute');
+    assert.ok(!play(g, from, d.hands[from].slice(0, 2)), 'one card only');
+    const gift = d.hands[from][3];
+    assert.ok(play(g, from, [gift]));
+    d = info(g);
+    assert.equal(d.phase, 'tribute');
+    assert.equal(d.turn, to);
+    assert.equal(d.hands[to].length, per + 1);
+    assert.ok(d.hands[to].indexOf(gift) >= 0);
+    assert.equal(d.gave[from], gift);
+    const back = d.hands[to][0];
+    assert.ok(play(g, to, [back]));
+    d = info(g);
+    assert.equal(d.phase, 'play');
+    assert.equal(d.turn, from);
+    assert.equal(d.table, null);
+    d.hands.forEach((hand) => assert.equal(hand.length, per));
+    assert.ok(d.hands[from].indexOf(back) >= 0);
+    assert.equal(d.played[from], 0, 'a tribute card is not a play (for the never-played double)');
+  });
+}
 
 test('no tribute when the loser was dealt both jokers; then the winner leads', () => {
   let seed = 1;
-  while (!(deal(R16, seed).g.indexOf(SMALL_JOKER) >= 0 && deal(R16, seed).g.indexOf(BIG_JOKER) >= 0)) seed++;
-  const g = newGame(2, R16, seed, 'h', null, 'g');
+  const both = (s) => {
+    const hand = deal(R16, s, 3).hands[2];
+    return hand.indexOf(SMALL_JOKER) >= 0 && hand.indexOf(BIG_JOKER) >= 0;
+  };
+  while (!both(seed)) seed++;
+  const g = newGame(2, R16, seed, seats(3), 1, null, { from: 2, to: 1 });
   assert.equal(g.tribute, null);
-  assert.equal(g.first, 'h');
+  assert.equal(g.first, 1);
   assert.equal(info(g).phase, 'play');
 });
 
-test('a game: turns, passing, must-beat, winning and scoring', () => {
-  const g = newGame(1, R16, 42, 'h');
-  // Rig the hands so the game is short and predictable.
+test('turns go round the table; a round ends when everyone else passes', () => {
+  const g = newGame(1, R16, 42, seats(3), 0);
   const d0 = info(g);
-  assert.equal(d0.turn, 'h');
-  assert.equal(d0.hands.h.length, 16);
-  assert.ok(!pass(g, 'h'), 'cannot pass when leading');
-  const low = d0.hands.h[0];
-  assert.ok(play(g, 'h', [low]));
-  assert.ok(!play(g, 'h', [d0.hands.h[1]]), 'not your turn');
-  const d1 = info(g);
-  assert.equal(d1.turn, 'g');
-  assert.equal(d1.table.by, 'h');
-  if (canPass(g, d1, 'g')) {
-    assert.ok(pass(g, 'g'));
-    assert.equal(info(g).turn, 'h');
-    assert.equal(info(g).table, null, 'a pass ends the trick and the other player leads');
-  } else {
-    assert.ok(!pass(g, 'g'), 'must beat when you can');
-  }
+  assert.equal(d0.turn, 0);
+  assert.equal(d0.hands[0].length, 16);
+  assert.ok(!pass(g, 0), 'cannot pass when leading');
+  assert.ok(play(g, 0, [d0.hands[0][0]]));
+  assert.ok(!play(g, 0, [d0.hands[0][1]]), 'not your turn');
+  assert.ok(!play(g, 2, [d0.hands[2][15]]), 'not your turn either');
+  assert.equal(info(g).turn, 1);
+  assert.ok(pass(g, 1));
+  let d = info(g);
+  assert.equal(d.turn, 2);
+  assert.ok(d.table, 'one pass does not end the round with three players');
+  assert.ok(pass(g, 2));
+  d = info(g);
+  assert.equal(d.turn, 0, 'everyone else passed: the one who played leads');
+  assert.equal(d.table, null);
+  assert.equal(d.round.length, 1);
+  assert.ok(d.last[1].pass && d.last[2].pass);
+  assert.ok(play(g, 0, [d.hands[0][0]]));
+  d = info(g);
+  assert.equal(d.round.length, 1, 'a new round');
+  assert.equal(d.last[1], null);
 });
 
-test('scoring: cards left, doubled when the loser never played', () => {
-  const g = newGame(1, R16, 7, 'h');
-  // Play out the game with hints only; check the score matches the hands.
-  for (let guard = 0; guard < 200 && info(g).phase === 'play'; guard++) {
-    const d = info(g);
-    const me = d.turn;
-    const opts = plays(d.hands[me], g.rules, d.table ? d.table.play : null, d.hands[me === 'h' ? 'g' : 'h'].length === 1);
-    if (d.table && (!opts.length || canPass(g, d, me))) assert.ok(pass(g, me));
-    else assert.ok(play(g, me, opts[0].cards));
-  }
+test('the one-card rule looks at the next player', () => {
+  const hand = h('3 4 9 K');
+  const single = readPlay(h('3'), R16, null);
+  assert.ok(single);
+  // The next player has one card: a single must be your highest.
+  assert.ok(playProblem(hand, [hand[0]], R16, null, true));
+  assert.equal(playProblem(hand, [hand[3]], R16, null, true), '');
+  // With three, seat 2 is followed by seat 0.
+  const g = newGame(1, R16, 3, seats(3), 0);
+  const d = info(g);
+  assert.equal(nextSeat(d, 2), 0);
+  d.hands[1] = h('3');
+  assert.equal(nextOne(d, 0), true);
+  assert.equal(nextOne(d, 1), false);
+});
+
+for (const n of [2, 3, 4]) {
+  test(`scoring with ${n} players: every loser pays the winner`, () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const g = newGame(1, R16, seed * 31, seats(n), null);
+      const d = playOut(g);
+      assert.equal(d.phase, 'over');
+      const r = d.result;
+      assert.equal(d.hands[r.winner].length, 0);
+      let paid = 0;
+      for (let s = 0; s < n; s++) {
+        if (s === r.winner) continue;
+        const left = d.hands[s].length;
+        assert.equal(r.left[s], left);
+        assert.equal(r.pay[s], left === 1 ? 0 : left * (d.played[s] === 0 ? 2 : 1));
+        paid += r.pay[s];
+      }
+      const t = tallyAfter(g);
+      assert.equal(t.pts.reduce((x, y) => x + y, 0), 0, 'scores always add up to zero');
+      assert.equal(t.n, 1);
+      const bombs = d.bombs.reduce((x, y) => x + y, 0);
+      if (!bombs) assert.equal(t.pts[r.winner], paid);
+    }
+  });
+}
+
+test('scoring rules: one card left is free, never played is double, bombs win 10 from everyone', () => {
+  const g = newGame(1, R16, 7, seats(3), 0);
+  const base = { n: 3, hands: [[], [], []], played: [5, 5, 5], bombs: [0, 0, 0], winner: 0 };
+  const sc = (over) => scoreOf(Object.assign({}, base, over), g);
+  assert.deepEqual(sc({ hands: [[], h('3'), h('3 4 5')] }).net, [3, 0, -3]);
+  assert.deepEqual(sc({ hands: [[], h('3 4'), h('3 4 5')], played: [13, 0, 5] }).net, [7, -4, -3]);
+  const b = sc({ hands: [[], h('3 4'), h('3 4 5')], bombs: [0, 0, 1] });
+  assert.deepEqual(b.net, [5 - 10, -2 - 10, -3 + 20]);
+  assert.deepEqual(b.bomb, [0, 0, 20]);
+});
+
+test('giving up: the fewest cards wins and only the one who gave up pays', () => {
+  const g = newGame(1, R16, 5, seats(3), 0);
+  assert.ok(play(g, 0, [info(g).hands[0][0]]));
+  g.resign = 1;
   const d = info(g);
   assert.equal(d.phase, 'over');
-  const r = d.result;
-  assert.equal(d.hands[r.winner].length, 0);
-  assert.equal(r.left, d.hands[r.loser].length);
-  assert.equal(r.points, r.left === 1 ? 0 : r.left * (d.played[r.loser] === 0 ? 2 : 1));
-  const t = tallyAfter(g);
-  assert.equal(t[r.winner], r.net[r.winner]);
-  assert.equal(t[r.winner] + t[r.loser], 0, 'scores always add up to zero');
-  assert.equal(t.n, 1);
+  assert.equal(d.winner, 0, 'seat 0 played a card, so it has the fewest');
+  assert.deepEqual(d.result.net, [16, -16, 0]);
+  assert.equal(biggestLoser(d, g), 1, 'and pays the tribute');
 });
 
-test('scoring rules: one card left is free, never played is double, bombs pay 10', () => {
-  const g = newGame(1, R16, 7, 'h');
-  const base = { hands: { h: [], g: [] }, played: { h: 5, g: 5 }, bombs: { h: 0, g: 0 }, winner: 'h' };
-  const sc = (over) => scoreOf(Object.assign({}, base, over), g);
-  assert.equal(sc({ hands: { h: [], g: h('3') } }).points, 0);
-  assert.equal(sc({ hands: { h: [], g: h('3 4 5') } }).points, 3);
-  assert.equal(sc({ hands: { h: [], g: h('3 4 5') }, played: { h: 13, g: 0 } }).points, 6);
-  const b = sc({ hands: { h: [], g: h('3 4 5') }, bombs: { h: 0, g: 1 } });
-  assert.deepEqual(b.net, { h: 3 - 10, g: 10 - 3 });
+test('the biggest loser pays the tribute', () => {
+  const g = newGame(1, R16, 5, seats(4), 0);
+  const d = { n: 4, winner: 2, hands: [h('3 4'), h('3 4 5 6'), [], h('3 4 5 6')] };
+  assert.equal(biggestLoser(d, g), 3, 'a tie goes to the first after the winner');
+  d.hands[1] = h('3 4 5 6 7');
+  assert.equal(biggestLoser(d, g), 1);
 });
 
 test('a bomb beaten by a bigger bomb scores nothing', () => {
-  // Find a deal where each player holds a four-of-a-kind, then play them against each other.
+  // Find a deal where two players in a row each hold a four-of-a-kind, then play them.
   for (let seed = 1; seed < 5000; seed++) {
-    const g = newGame(1, R16, seed, null);
+    const g = newGame(1, R16, seed, seats(2), null);
     const d = info(g);
     const quad = (hand) => {
       const n = {};
@@ -329,15 +422,53 @@ test('a bomb beaten by a bigger bomb scores nothing', () => {
       const r = Object.keys(n).find((k) => n[k] === 4);
       return r === undefined ? null : hand.filter((c) => rankOf(c) === Number(r));
     };
-    const a = quad(d.hands[g.first]);
-    const b = quad(d.hands[g.first === 'h' ? 'g' : 'h']);
+    const one = g.first;
+    const two = 1 - one;
+    const a = quad(d.hands[one]);
+    const b = quad(d.hands[two]);
     if (!a || !b || rankOf(b[0]) < rankOf(a[0])) continue;
-    assert.ok(play(g, g.first, a));
-    assert.equal(info(g).bombs[g.first], 1);
-    assert.ok(play(g, g.first === 'h' ? 'g' : 'h', b));
-    assert.equal(info(g).bombs[g.first], 0, 'beaten');
-    assert.equal(info(g).bombs[g.first === 'h' ? 'g' : 'h'], 1);
+    assert.ok(play(g, one, a));
+    assert.equal(info(g).bombs[one], 1);
+    assert.ok(play(g, two, b));
+    assert.equal(info(g).bombs[one], 0, 'beaten');
+    assert.equal(info(g).bombs[two], 1);
     return;
   }
   assert.fail('no deal with two bombs found');
+});
+
+test('seats: up to four before the deal; afterwards only an empty seat', () => {
+  const g = lobbyGame(1, R16, [{ id: 'h', name: 'Host' }]);
+  assert.equal(admit(g, 'b', 'Ann', () => true), 1);
+  assert.equal(admit(g, 'c', '  Bo <b> ', () => true), 2);
+  assert.equal(g.seats[2].name, 'Bo b');
+  assert.equal(admit(g, 'd', 'Cy', () => true), 3);
+  assert.equal(admit(g, 'e', 'Di', () => true), -1, 'full');
+  assert.equal(g.tally.pts.length, 4);
+  assert.ok(dropSeats(g, (id) => id === 'c'));
+  assert.deepEqual(g.seats.map((p) => p.id), ['h', 'b', 'd']);
+  const started = newGame(2, R16, 9, g.seats, null);
+  assert.equal(admit(started, 'e', 'Di', () => true), -1, 'no seat while everyone is here');
+  assert.equal(admit(started, 'e', 'Di', (id) => id !== 'd'), 2, 'takes the seat of a player who left');
+  assert.ok(!dropSeats(started, () => true), 'nobody is dropped once the cards are dealt');
+});
+
+test('the host only takes a guest’s own turns', () => {
+  const g = newGame(1, R16, 42, seats(3), 0);
+  const d = info(g);
+  // Seat 2 tries to play for seat 0, then out of turn.
+  assert.ok(!hostMerge(g, 2, { gid: 1, log: [{ by: 0, cards: [d.hands[0][0]] }] }));
+  assert.ok(!hostMerge(g, 2, { gid: 1, log: [{ by: 2, cards: [d.hands[2][0]] }] }));
+  assert.equal(g.log.length, 0);
+  assert.ok(play(g, 0, [d.hands[0][0]]));
+  // Seat 1 plays a card it holds: taken. Then a card it doesn't: ignored.
+  const mine = info(g).hands[1].slice(-1);
+  assert.ok(hostMerge(g, 1, { gid: 1, log: g.log.concat([{ by: 1, cards: mine }]) }));
+  assert.equal(g.log.length, 2);
+  assert.ok(!hostMerge(g, 2, { gid: 1, log: g.log.concat([{ by: 2, cards: [d.hands[0][1]] }]) }));
+  assert.equal(g.log.length, 2);
+  // A wrong game id changes nothing but the name.
+  assert.ok(hostMerge(g, 2, { gid: 7, name: 'Bo', again: true }));
+  assert.equal(g.seats[2].name, 'Bo');
+  assert.ok(!g.again[2]);
 });

@@ -2,7 +2,7 @@
   "name": "eink-pao-de-kuai",
   "private": true,
   "type": "module",
-  "description": "Two-player Pao De Kuai (Run Fast) over the internet for black-and-white e-ink tablets and laptops.",
+  "description": "Pao De Kuai (Run Fast) for 2 to 4 players over the internet for black-and-white e-ink tablets and laptops.",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "start": "python3 -m http.server 8675"

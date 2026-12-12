@@ -49,10 +49,6 @@ export function cardName(c) {
   return isJoker(c) ? RANKS[rankOf(c)] : RANKS[rankOf(c)] + SUITS[suitOf(c)];
 }
 
-export function other(p) {
-  return p === 'h' ? 'g' : 'h';
-}
-
 // ---- rules the host can pick ------------------------------------------------------------
 
 // deck '16': 48 cards, 16 each. deck '15': 45 cards, 15 each. See DECKS.
@@ -89,9 +85,10 @@ export function sameRules(a, b) {
   return a.deck === b.deck && a.jokers === b.jokers && a.must === b.must;
 }
 
-export function rulesSummary(r) {
+// n: how many players (the hands are smaller with four).
+export function rulesSummary(r, n) {
   return (
-    (r.deck === '15' ? '15 cards each' : '16 cards each') + ' · ' + (r.jokers ? 'with jokers' : 'no jokers') + ' · ' +
+    handSize(r, n) + ' cards each' + ' · ' + (r.jokers ? 'with jokers' : 'no jokers') + ' · ' +
     (r.must ? 'must beat if you can' : 'may always pass')
   );
 }
@@ -115,8 +112,10 @@ export function deckFor(rules) {
   return out;
 }
 
-export function handSize(rules) {
-  return (DECKS[rules.deck] || DECKS['16']).per;
+// Cards each for n players (2 to 4): the deck's full hand for 2 or 3, four fewer for 4.
+export function handSize(rules, n) {
+  const per = (DECKS[rules.deck] || DECKS['16']).per;
+  return n >= 4 ? per - 4 : per;
 }
 
 // ---- dealing ---------------------------------------------------------------------------
@@ -137,8 +136,9 @@ export function byRank(a, b) {
   return a - b;
 }
 
-// Deal two hands; the rest of the deck stays face down for the whole game (a third, empty seat).
-export function deal(rules, seed) {
+// Deal n hands (2 by default); the rest of the deck stays face down for the whole game.
+export function deal(rules, seed, n) {
+  const players = n || 2;
   const deck = deckFor(rules);
   const rand = rng(seed);
   for (let i = deck.length - 1; i > 0; i--) {
@@ -147,22 +147,20 @@ export function deal(rules, seed) {
     deck[i] = deck[j];
     deck[j] = t;
   }
-  const per = handSize(rules);
-  return {
-    h: deck.slice(0, per).sort(byRank),
-    g: deck.slice(per, 2 * per).sort(byRank),
-    rest: deck.slice(2 * per).sort(byRank),
-  };
+  const per = handSize(rules, players);
+  const hands = [];
+  for (let i = 0; i < players; i++) hands.push(deck.slice(i * per, (i + 1) * per).sort(byRank));
+  return { hands, rest: deck.slice(players * per).sort(byRank) };
 }
 
 // The first game is led by whoever holds ♠3; if ♠3 is in the face-down pile, ♠4, and so on.
-export function firstLeader(hands) {
+// Returns a seat number.
+export function firstLeader(dealt) {
   for (let r = 0; r <= TWO; r++) {
     const c = card(r, S);
-    if (hands.h.indexOf(c) >= 0) return 'h';
-    if (hands.g.indexOf(c) >= 0) return 'g';
+    for (let s = 0; s < dealt.hands.length; s++) if (dealt.hands[s].indexOf(c) >= 0) return s;
   }
-  return 'h';
+  return 0;
 }
 
 // ---- combinations ----------------------------------------------------------------------
@@ -298,7 +296,7 @@ export function highest(hand) {
 }
 
 // Why these cards can't be played now, or '' if they can.
-// oppOne: the other player has one card left, so a single must be your highest card.
+// oppOne: the next player has one card left, so a single must be your highest card.
 export function playProblem(hand, cards, rules, table, oppOne) {
   if (!cards.length) return 'Pick some cards first.';
   const left = hand.slice();
@@ -319,7 +317,7 @@ export function playProblem(hand, cards, rules, table, oppOne) {
     return 'Not high enough to beat ' + describe(table) + '.';
   }
   if (oppOne && p.type === 'single' && p.rank < highest(hand)) {
-    return 'They have 1 card left: a single must be your highest card (' + RANKS[highest(hand)] + ').';
+    return 'The next player has 1 card left: a single must be your highest (' + RANKS[highest(hand)] + ').';
   }
   return '';
 }
